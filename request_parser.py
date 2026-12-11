@@ -89,7 +89,7 @@ def parse_request(
     raw = raw_text.strip() if isinstance(raw_text, str) else None
     command_text = raw if raw is not None else text
 
-    if command_text.startswith("/voice."):
+    if command_text.startswith("/voice.") or is_voice_command(text, raw):
         return ParsedRequest("admin_command")
     if trigger_mode == "llm" or not text:
         return ParsedRequest("ignore")
@@ -124,3 +124,23 @@ def parse_request(
             return ParsedRequest("ignore")
         return ParsedRequest("random_filter", keyword) if keyword else ParsedRequest("random_all")
     return ParsedRequest("keyword", text)
+
+
+_VOICE_COMMANDS = frozenset({
+    "语音列表", "音频列表", "语音帮助", "音频帮助", "语音", "抽语音",
+    "添加语音", "删除语音", "重载语音", "语音权限",
+    "voice.list", "voice.help", "voice.send", "voice.random",
+    "voice.add", "voice.delete", "voice.reload", "voice.check",
+})
+
+
+def is_voice_command(text, raw_text=None, awakened=False):
+    """Reserve explicit voice commands so fuzzy matching cannot send extra audio."""
+    raw = (raw_text or "").strip()
+    value = (text or "").strip()
+    for candidate in (raw, value):
+        if candidate.startswith("/") and candidate[1:].split(maxsplit=1)[0:1] and candidate[1:].split(maxsplit=1)[0] in _VOICE_COMMANDS:
+            return True
+    if awakened and value.split(maxsplit=1):
+        return value.split(maxsplit=1)[0] in _VOICE_COMMANDS
+    return False

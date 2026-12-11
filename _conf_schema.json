@@ -4,7 +4,11 @@
     "type": "string",
     "hint": "direct: 直接输入关键词；prefix: 必须用 #voice 前缀；llm: 仅注册 LLM 工具，由大模型调用语音功能",
     "default": "direct",
-    "options": ["direct", "prefix", "llm"]
+    "options": [
+      "direct",
+      "prefix",
+      "llm"
+    ]
   },
   "enable_prefix": {
     "description": "随机关键词启用 / 前缀",
@@ -35,7 +39,11 @@
     "type": "string",
     "hint": "all: 所有人可用；admin: 仅平台管理员；whitelist: 仅白名单用户",
     "default": "whitelist",
-    "options": ["all", "admin", "whitelist"]
+    "options": [
+      "all",
+      "admin",
+      "whitelist"
+    ]
   },
   "admin_whitelist": {
     "description": "管理员白名单",
@@ -53,7 +61,7 @@
     "description": "语音列表是否以图片形式显示",
     "type": "bool",
     "default": true,
-    "hint": "开启后，/voice.list 将生成图片形式展示语音列表（更清晰美观，推荐开启）"
+    "hint": "开启后，/语音列表（兼容 /voice.list）以图片展示，每页 16 个关键词。"
   },
   "extra_voice_pool": {
     "description": "额外语音文件池（网页上传）",
@@ -78,19 +86,53 @@
     "type": "string",
     "hint": "list/keyword 为 LLM 选择语音的偏好策略提示。插件仍会同时提供 list/search/random/send 工具，LLM 可按需调用。",
     "default": "list",
-    "options": ["list", "keyword"]
+    "options": [
+      "list",
+      "keyword"
+    ]
   },
   "llm_tools_inject_mode": {
     "description": "LLM 工具注入策略",
     "type": "string",
     "hint": "always: 每次对话都注入语音工具，由模型自行判断是否调用；on_demand: 仅当命中“发/发送/随机/语音列表/搜索语音”等语音意图时才注入工具，可显著降低输入 token",
     "default": "always",
-    "options": ["always", "on_demand"]
+    "options": [
+      "always",
+      "on_demand"
+    ]
   },
   "llm_max_voices_per_request": {
     "description": "LLM 单次语音发送上限",
     "type": "int",
     "default": 2,
     "hint": "限制一次 LLM 工具调用链路中最多发送的语音条数（防刷屏/限速）。设为 0 表示不限制。"
+  },
+  "voice_card_background": {
+    "description": "语音卡片背景来源",
+    "type": "string",
+    "default": "builtin",
+    "options": [
+      "builtin",
+      "gallery",
+      "poke"
+    ],
+    "hint": "builtin：内置简洁背景；gallery：从 Airi 画廊指定分类随机取图；poke：使用 Airi Core 戳一戳排行的亮暗插画库。缺少图库自动回退内置背景。"
+  },
+  "voice_card_gallery_category": {
+    "description": "画廊背景分类",
+    "type": "string",
+    "default": "AI绘图",
+    "hint": "仅 gallery 模式生效，填写画廊分类名，例如 AI绘图。仅读取本地图库，不联网。"
+  },
+  "voice_card_theme": {
+    "description": "语音卡片亮暗模式",
+    "type": "string",
+    "default": "auto",
+    "options": [
+      "auto",
+      "light",
+      "dark"
+    ],
+    "hint": "auto：北京时间 06:00–17:59 亮色，其余暗色；light：固定亮色；dark：固定暗色。Poke 图库按相同模式选图。"
   }
 }

@@ -1,0 +1,200 @@
+"""Mobile-first chat cards. No network or dependency on another loaded plugin."""
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from pathlib import Path
+import random
+
+from PIL import Image, ImageDraw, ImageOps
+
+WIDTH = 1080
+PAGE_SIZE = 16
+EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+LIGHT = ("#FFF0F6", "#FFF9FC", "#43243C", "#775368", "#A33268", "#F6DFEB")
+DARK = ("#221B30", "#30263D", "#FFF5FC", "#E6C8DF", "#FFB4D9", "#533B55")
+
+
+def background(plugin_dir, data_dir, config, now=None):
+    now = now or datetime.now(timezone(timedelta(hours=8)))
+    hour = now.astimezone(timezone(timedelta(hours=8))).hour if now.utcoffset() is not None else now.hour
+    theme = config.get("voice_card_theme", "auto")
+    dark = theme == "dark" or (theme != "light" and (hour < 6 or hour >= 18))
+    mode = config.get("voice_card_background", "builtin")
+    try:
+        if mode == "poke":
+            root = Path(plugin_dir).parent / "astrbot_plugin_airi_core" / "assets" / "rank_backgrounds"
+            folder = root
+            prefix = "dark-" if dark else "light-"
+        elif mode == "gallery":
+            root = Path(data_dir).parent / "astrbot_plugin_airi_gallery" / "gallery"
+            folder = root / str(config.get("voice_card_gallery_category", "AI绘图") or "AI绘图")
+            prefix = ""
+            # A category must be an immediate child of the gallery.
+            if folder.resolve().parent != root.resolve():
+                return dark, None
+        else:
+            return dark, None
+        candidates = [p for p in folder.iterdir()
+                      if p.suffix.lower() in EXTENSIONS and p.name.startswith(prefix)
+                      and p.is_file() and not p.is_symlink()]
+        random.shuffle(candidates)
+        for path in candidates[:24]:
+            try:
+                with Image.open(path) as source:
+                    if source.width * source.height > 30_000_000:
+                        continue
+                    return dark, ImageOps.exif_transpose(source).convert("RGB")
+            except (OSError, ValueError, Image.DecompressionBombError):
+                continue
+    except (OSError, ValueError):
+        pass
+    return dark, None
+
+
+def mode_hint(mode):
+    return {
+        "direct": "直接发送名称，或使用 /语音 名称",
+        "prefix": "发送 /语音 名称（也支持 #voice 名称）",
+        "llm": "当前由 AI 选择语音，不能直接点播",
+    }.get(mode, "发送 /语音 名称")
+
+
+def help_groups(mode, admin, example):
+    example = example or "语音名称"
+    if mode == "llm":
+        groups = [
+            ("浏览语音", [("/语音列表", "查看有哪些语音"), ("/语音列表 2", "查看第 2 页")]),
+            ("让 AI 发语音", [("请发一条语音", "唤醒 AI 后，用自然语言提出请求")]),
+        ]
+    else:
+        groups = [
+            ("01  找到喜欢的语音", [("/语音列表", "打开语音列表"), ("/语音列表 2", "查看第 2 页")]),
+            ("02  点播或随机抽取", [(f"/语音 {example}", "发送对应语音"),
+                                     ("/抽语音", "随机发送一条"),
+                                     ("/抽语音 关键词", "从名称包含关键词的语音中随机抽取")]),
+        ]
+    groups.append(("更多帮助", [("/语音帮助", "重新打开这张指南"), ("/语音权限", "查看自己能否管理语音")]))
+    if admin:
+        groups.append(("管理语音", [("/添加语音 名称", "先引用一条语音，再发送命令"),
+                                  ("/删除语音 名称", "仅删除通过聊天添加的语音"),
+                                  ("/重载语音", "刷新语音库")]))
+    return groups
+
+
+def _wrap(draw, text, font, width):
+    lines = []
+    line = ""
+    for char in str(text):
+        if line and draw.textlength(line + char, font=font) > width:
+            lines.append(line)
+            line = char
+        else:
+            line += char
+    return lines + [line]
+
+
+def _panel(image, box, fill, alpha=240):
+    ImageDraw.Draw(image, "RGBA").rounded_rectangle(box, 28, fill=(*_rgb(fill), alpha))
+
+
+def _rgb(hex_color):
+    return tuple(bytes.fromhex(hex_color.lstrip("#")))
+
+
+def _canvas(height, dark, art, font, title, subtitle, hint):
+    base, panel, ink, muted, accent, soft = DARK if dark else LIGHT
+    image = Image.new("RGB", (WIDTH, height), base)
+    draw = ImageDraw.Draw(image)
+    # Keep a wide visible illustration at the top, and use soft glass below.
+    if art is not None:
+        natural = round(art.height * WIDTH / art.width)
+        art_h = min(height, max(360, natural))
+        fitted = ImageOps.fit(art, (WIDTH, art_h), method=Image.Resampling.LANCZOS,
+                              centering=(0.5, 0.45))
+        image.paste(fitted, (0, 0))
+        if art_h < height:
+            fade_h = min(160, art_h)
+            fade = Image.new("RGB", (WIDTH, fade_h), base)
+            mask = Image.new("L", fade.size)
+            md = ImageDraw.Draw(mask)
+            for y in range(fade_h):
+                md.line((0, y, WIDTH, y), fill=round(255 * y / max(1, fade_h - 1)))
+            image.paste(fade, (0, art_h - fade_h), mask)
+    else:
+        draw.ellipse((720, -190, 1260, 350), fill=soft)
+        draw.ellipse((870, 120, 1150, 400), outline=accent, width=3)
+    _panel(image, (36, 36, 1044, 246), panel, 222)
+    draw.text((66, 58), "AIRI  /  VOICE", font=font(24, True), fill=accent)
+    draw.text((66, 92), title, font=font(58, True), fill=ink)
+    draw.text((68, 176), subtitle, font=font(30), fill=muted)
+    _panel(image, (36, 270, 1044, 346), panel)
+    draw.text((64, 289), hint, font=font(32, True), fill=accent)
+    return image
+
+
+def _png(image):
+    buf = BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_help(font, mode, admin, example, dark=False, art=None):
+    _, panel, ink, muted, accent, soft = DARK if dark else LIGHT
+    groups = help_groups(mode, admin, example)
+    measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    cmd_font, detail_font = font(36, True), font(30)
+    prepared = []
+    for heading, rows in groups:
+        items = [(_wrap(measure, cmd, cmd_font, 922), _wrap(measure, detail, detail_font, 922))
+                 for cmd, detail in rows]
+        prepared.append((heading, items, 86 + sum(46 * len(c) + 39 * len(d) + 22 for c, d in items)))
+    height = 380 + sum(h + 20 for _, _, h in prepared) + 58
+    image = _canvas(height, dark, art, font, "语音使用指南", "第一次使用？照着下面的例子发送即可", mode_hint(mode))
+    draw = ImageDraw.Draw(image)
+    y = 370
+    for heading, items, h in prepared:
+        _panel(image, (36, y, 1044, y + h), panel)
+        draw.text((64, y + 22), heading, font=font(33, True), fill=ink)
+        pos = y + 78
+        for commands, details in items:
+            for line in commands:
+                draw.text((66, pos), line, font=cmd_font, fill=accent)
+                pos += 46
+            for line in details:
+                draw.text((66, pos), line, font=detail_font, fill=muted)
+                pos += 39
+            pos += 22
+        y += h + 20
+    draw.text((64, height - 52), "Airi音频  ·  旧版 voice.* 命令仍可使用", font=font(25), fill=muted)
+    return _png(image)
+
+
+def render_list(font, names, page, total, pages, mode, dark=False, art=None):
+    _, panel, ink, muted, accent, soft = DARK if dark else LIGHT
+    measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    name_font = font(34, True)
+    rows = []
+    for i in range(0, len(names), 2):
+        cells = [_wrap(measure, name, name_font, 404) for name in names[i:i+2]]
+        rows.append((cells, max(100, 48 + max(map(len, cells)) * 44)))
+    height = max(590, 390 + sum(h + 16 for _, h in rows) + 118)
+    image = _canvas(height, dark, art, font, "语音列表", f"共 {total} 个关键词  /  第 {page} 页，共 {pages} 页", mode_hint(mode))
+    draw = ImageDraw.Draw(image)
+    y = 370
+    for cells, h in rows:
+        for col, lines in enumerate(cells):
+            x = 36 + col * 514
+            _panel(image, (x, y, x + 494, y + h), panel)
+            draw.ellipse((x + 18, y + 22, x + 48, y + 52), fill=soft)
+            draw.polygon([(x + 29, y + 29), (x + 29, y + 45), (x + 41, y + 37)], fill=accent)
+            for idx, line in enumerate(lines):
+                draw.text((x + 62, y + 20 + idx * 44), line, font=name_font, fill=ink)
+        y += h + 16
+    _panel(image, (36, height - 132, 1044, height - 28), panel)
+    nav = []
+    if page > 1:
+        nav.append(f"上一页 /语音列表 {page - 1}")
+    if page < pages:
+        nav.append(f"下一页 /语音列表 {page + 1}")
+    draw.text((64, height - 117), "    ".join(nav) or "已经是最后一页", font=font(29, True), fill=accent)
+    draw.text((64, height - 72), "不知道怎么用？发送 /语音帮助", font=font(28), fill=muted)
+    return _png(image)

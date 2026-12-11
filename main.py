@@ -8,7 +8,11 @@ import random
 import aiohttp
 import base64
 from urllib.parse import unquote
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import ImageFont
+if __package__:
+    from .voice_cards import PAGE_SIZE as CARD_PAGE_SIZE, background, render_help, render_list, help_groups, mode_hint
+else:
+    from voice_cards import PAGE_SIZE as CARD_PAGE_SIZE, background, render_help, render_list, help_groups, mode_hint
 from pydantic import Field
 from pydantic.dataclasses import dataclass
 
@@ -22,12 +26,12 @@ from astrbot.core.astr_agent_context import AstrAgentContext
 if __package__:
     from .audio_compat import AudioSendCompat, prepare_voice_path
     from .web_api import dashboard_request_is_admin, register_web_features
-    from .request_parser import claim_random_dispatch, match_trigger_keyword, parse_request
+    from .request_parser import claim_random_dispatch, match_trigger_keyword, parse_request, is_voice_command
     from .voice_catalog import ALLOWED_EXTENSIONS, CatalogError, VoiceCatalog
 else:
     from audio_compat import AudioSendCompat, prepare_voice_path
     from web_api import dashboard_request_is_admin, register_web_features
-    from request_parser import claim_random_dispatch, match_trigger_keyword, parse_request
+    from request_parser import claim_random_dispatch, match_trigger_keyword, parse_request, is_voice_command
     from voice_catalog import ALLOWED_EXTENSIONS, CatalogError, VoiceCatalog
 
 try:
@@ -37,12 +41,7 @@ except Exception:
 
 ALLOWED_EXT = ALLOWED_EXTENSIONS
 PAGE_SIZE = 15
-IMAGE_PAGE_SIZE = 42          # 图片模式每页显示数量
-FONT_SIZE = 28
-IMAGE_WIDTH = 1360
-IMAGE_BG_COLOR_TOP = (252, 248, 255)
-IMAGE_BG_COLOR_BOTTOM = (244, 249, 255)
-IMAGE_TEXT_COLOR = (44, 51, 74)
+IMAGE_PAGE_SIZE = CARD_PAGE_SIZE
 
 def _tool_json(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -686,7 +685,7 @@ class AiriVoice(Star):
         self.fuzzy_keyword_match = bool(self.config.get("fuzzy_keyword_match", False))
         self.convert_audio_to_wav = bool(self.config.get("convert_audio_to_wav", False))
         self.auto_reply_voice_enabled = self.config.get("auto_reply_voice_on_bot_message", False)
-        self.list_as_image = self.config.get("list_as_image", False)   # ← 新增
+        self.list_as_image = self.config.get("list_as_image", True)
 
         self.primary_voice_map: Dict[str, str] = {}
         self.voice_map: Dict[str, str] = {}
@@ -861,174 +860,6 @@ class AiriVoice(Star):
                 continue
         return ImageFont.load_default()
 
-    def _fit_text(self, draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> str:
-        if draw.textbbox((0, 0), text, font=font)[2] <= max_width:
-            return text
-        ell = "…"
-        s = text
-        while s:
-            s = s[:-1]
-            cand = s + ell
-            if draw.textbbox((0, 0), cand, font=font)[2] <= max_width:
-                return cand
-        return ell
-
-    def _wrap_text_lines(self, draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> List[str]:
-        lines: List[str] = []
-        for para in text.splitlines() or [""]:
-            if not para:
-                lines.append("")
-                continue
-            cur = ""
-            for ch in para:
-                cand = cur + ch
-                if draw.textbbox((0, 0), cand, font=font)[2] <= max_width:
-                    cur = cand
-                else:
-                    if cur:
-                        lines.append(cur)
-                    cur = ch
-            if cur:
-                lines.append(cur)
-        return lines
-
-    def _fill_vertical_gradient(self, img: Image.Image, top_color, bottom_color) -> None:
-        w, h = img.size
-        draw = ImageDraw.Draw(img)
-        for y in range(h):
-            r = y / max(1, h - 1)
-            color = tuple(int(top_color[i] * (1 - r) + bottom_color[i] * r) for i in range(3))
-            draw.line((0, y, w, y), fill=color)
-
-    def _fill_pastel_gradient(self, img: Image.Image, colors: List[tuple]) -> None:
-        w, h = img.size
-        draw = ImageDraw.Draw(img)
-        if len(colors) < 2:
-            self._fill_vertical_gradient(img, colors[0], colors[0])
-            return
-        segments = len(colors) - 1
-        for y in range(h):
-            t = y / max(1, h - 1)
-            seg = min(segments - 1, int(t * segments))
-            local_t = t * segments - seg
-            c1 = colors[seg]
-            c2 = colors[seg + 1]
-            color = tuple(int(c1[i] * (1 - local_t) + c2[i] * local_t) for i in range(3))
-            draw.line((0, y, w, y), fill=color)
-
-    def _fill_pjsk_background(self, img: Image.Image) -> None:
-        """Fill image with a PJSK-like vibrant, glossy background in-place.
-
-        Approach: draw a bright multi-stop gradient, overlay several large
-        semi-transparent blurred ellipses as colorful glows, then add small
-        translucent bubbles/sparks for texture.
-        """
-        w, h = img.size
-        base = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        bd = ImageDraw.Draw(base)
-
-        # vertical multi-stop gradient
-        # lighter, near-white pastel stops
-        stops = [
-            (255, 235, 245),
-            (255, 245, 230),
-            (225, 250, 245),
-            (240, 235, 255),
-        ]
-        segs = len(stops) - 1
-        for y in range(h):
-            t = y / max(1, h - 1)
-            seg = min(segs - 1, int(t * segs))
-            local_t = t * segs - seg
-            c1 = stops[seg]
-            c2 = stops[seg + 1]
-            color = tuple(int(c1[i] * (1 - local_t) + c2[i] * local_t) for i in range(3))
-            bd.line((0, y, w, y), fill=color + (255,))
-
-        # vibrant glows (large blurred ellipses)
-        glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glow)
-        # softer, lower-opacity glows
-        glows = [
-            (int(-w * 0.15), int(-h * 0.25), int(w * 0.65), int(h * 0.45), (255, 220, 235, 96)),
-            (int(w * 0.55), int(-h * 0.15), int(w * 1.05), int(h * 0.5), (220, 200, 255, 72)),
-            (int(w * 0.18), int(h * 0.05), int(w * 0.9), int(h * 0.6), (200, 245, 240, 72)),
-            (int(-w * 0.08), int(h * 0.5), int(w * 0.45), int(h * 1.05), (255, 235, 200, 56)),
-        ]
-        for x0, y0, x1, y1, col in glows:
-            gd.ellipse((x0, y0, x1, y1), fill=col)
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=int(min(w, h) * 0.12)))
-        base = Image.alpha_composite(base, glow)
-
-        # subtle diagonal streaks: draw thin rotated translucent bands
-        bands = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        bd2 = ImageDraw.Draw(bands)
-        band_colors = [(255, 255, 255, 12), (255, 255, 255, 6)]
-        band_h = int(h * 0.08)
-        for i in range(-2, 6):
-            x = int(w * (i / 6.0))
-            bd2.rectangle((x, 0, x + int(w * 0.18), h), fill=band_colors[i % 2])
-        bands = bands.filter(ImageFilter.GaussianBlur(radius=40))
-        base = Image.alpha_composite(base, bands)
-
-        # small colorful bubbles/sparks
-        sparks = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        sd = ImageDraw.Draw(sparks)
-        bubble_colors = [(255, 255, 255, 36), (255, 255, 255, 20), (255, 255, 255, 10)]
-        random.seed(42)
-        for _ in range(60):
-            rx = random.randint(0, w)
-            ry = random.randint(0, h)
-            r = random.randint(6, 28)
-            col = random.choice(bubble_colors)
-            sd.ellipse((rx - r, ry - r, rx + r, ry + r), fill=col)
-        sparks = sparks.filter(ImageFilter.GaussianBlur(radius=8))
-        base = Image.alpha_composite(base, sparks)
-
-        # add extra PJSK-style decorative elements: musical notes, stars, neon bars
-        decor = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        dd = ImageDraw.Draw(decor)
-
-        # neon diagonal bars
-        for i, col in enumerate([(255, 255, 255, 18), (255, 255, 255, 8)]):
-            bx = int(w * (0.06 + i * 0.08))
-            dd.rectangle((bx, -h, bx + int(w * 0.12), h * 2), fill=col)
-        decor = decor.filter(ImageFilter.GaussianBlur(radius=36))
-
-        # small star helper
-        def _star(cx, cy, r, points=5):
-            pts = []
-            for pi in range(points * 2):
-                theta = pi * (3.14159265 / points)
-                rad = r if pi % 2 == 0 else r * 0.45
-                x = cx + int(rad * (1.0 * __import__('math').cos(theta)))
-                y = cy + int(rad * (1.0 * __import__('math').sin(theta)))
-                pts.append((x, y))
-            return pts
-
-        # scattered stars and music notes
-        random.seed(123)
-        for _ in range(28):
-            rx = random.randint(40, w - 40)
-            ry = random.randint(40, h - 40)
-            r = random.randint(6, 18)
-            # star (lighter)
-            dd.polygon(_star(rx, ry, r), fill=(255, 255, 255, random.randint(24, 88)))
-
-        # simple music notes (circle + stem)
-        for _ in range(12):
-            mx = random.randint(80, w - 120)
-            my = random.randint(80, h - 80)
-            mr = random.randint(8, 16)
-            dd.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=(255, 255, 255, 84))
-            dd.rectangle((mx + mr - 2, my - mr * 2, mx + mr + 2, my + mr), fill=(255, 255, 255, 92))
-
-        decor = decor.filter(ImageFilter.GaussianBlur(radius=6))
-        base = Image.alpha_composite(base, decor)
-
-        # paste composed base onto target image in-place
-        img.paste(base, (0, 0), base)
-
     def _load_local_voices(self):
         self._sync_catalog_state()
 
@@ -1065,316 +896,112 @@ class AiriVoice(Star):
         return False
 
     # ==================== 新增：图片生成方法（现代两栏样式） ====================
-    def _create_voice_list_image(self, page: int = 1) -> Path:
-        total = len(self.sorted_keys)
-        total_pages = max(1, (total + IMAGE_PAGE_SIZE - 1) // IMAGE_PAGE_SIZE)
-        page = max(1, min(page, total_pages))
+    def _card_background(self):
+        return background(self.plugin_dir, self.data_dir, self.config)
 
-        start = (page - 1) * IMAGE_PAGE_SIZE
-        page_keys = self.sorted_keys[start:start + IMAGE_PAGE_SIZE]
+    def _help_example(self):
+        return next((name for name in self.primary_voice_map if len(name) <= 16), "语音名称")
 
-        columns = 2
-        padding_x = 68
-        gap_x = 24
-        gap_y = 16
-        header_height = 160
-        footer_height = 94
-        card_height = 88
-        content_width = IMAGE_WIDTH - padding_x * 2
-        card_w = (content_width - gap_x) // 2
-        rows = max(1, (len(page_keys) + columns - 1) // columns)
-        h = header_height + rows * card_height + (rows - 1) * gap_y + footer_height
-
-        img = Image.new("RGBA", (IMAGE_WIDTH, h), (255, 255, 255, 255))
-        self._fill_pjsk_background(img)
-        d = ImageDraw.Draw(img)
-
-        accent = [(252, 168, 206), (142, 189, 255), (117, 225, 212), (202, 153, 255)]
-
-        # transparent header with subtle outline
-        header = Image.new("RGBA", (IMAGE_WIDTH, h), (0, 0, 0, 0))
-        hd = ImageDraw.Draw(header)
-        hd.rounded_rectangle((38, 30, IMAGE_WIDTH - 38, 150), radius=36, fill=(255, 255, 255, 0), outline=(255, 255, 255, 110), width=2)
-        img = Image.alpha_composite(img, header)
-        d = ImageDraw.Draw(img)
-
-        tf = self._load_image_font(36, bold=True)
-        sf = self._load_image_font(20)
-        bf = self._load_image_font(26, bold=True)
-        ff = self._load_image_font(22)
-        hf = self._load_image_font(18)
-
-        d.text((70, 42), "AiriVoice 语音列表", font=tf, fill=(30, 41, 59))
-        d.text((70, 94), f"第 {page}/{total_pages} 页 · 共 {total} 个语音", font=sf, fill=(106, 122, 147))
-
-        d.rounded_rectangle((IMAGE_WIDTH - 392, 50, IMAGE_WIDTH - 244, 98), radius=24, fill=(255, 240, 245))
-        d.rounded_rectangle((IMAGE_WIDTH - 230, 50, IMAGE_WIDTH - 64, 98), radius=24, fill=(235, 248, 255))
-        d.text((IMAGE_WIDTH - 376, 60), "总数", font=sf, fill=(101, 116, 139))
-        d.text((IMAGE_WIDTH - 296, 58), str(total), font=self._load_image_font(20, bold=True), fill=(245, 99, 170))
-        d.text((IMAGE_WIDTH - 214, 60), "页码", font=sf, fill=(101, 116, 139))
-        d.text((IMAGE_WIDTH - 142, 58), f"{page}/{total_pages}", font=self._load_image_font(20, bold=True), fill=(14, 165, 233))
-
-        for i, name in enumerate(page_keys):
-            r = i // 2
-            c = i % 2
-            x1 = padding_x + c * (card_w + gap_x)
-            y1 = 174 + r * (card_height + gap_y)
-            x2 = x1 + card_w
-            y2 = y1 + card_height
-            ac = accent[i % 4]
-            d.rounded_rectangle((x1 + 3, y1 + 5, x2 + 3, y2 + 5), radius=28, fill=(255, 255, 255, 72))
-            d.rounded_rectangle((x1, y1, x2, y2), radius=28, fill=(255, 255, 255, 255), outline=(223, 228, 241, 255), width=1)
-            d.rounded_rectangle((x1, y1, x1 + 6, y2), radius=6, fill=ac)
-            # try to load user-provided small badge (psc.png) and paste with highlight
-            try:
-                badge_path = self.plugin_dir / "psc.png"
-                with Image.open(badge_path) as _bi:
-                    badge_img = _bi.convert("RGBA")
-                    badge_size = 44
-                    badge_resized = badge_img.resize((badge_size, badge_size), Image.LANCZOS)
-                    # center on previous bubble center (keep visual alignment)
-                    center_x = x1 + 38
-                    center_y = y1 + 41
-                    paste_x = int(center_x - badge_size / 2)
-                    paste_y = int(center_y - badge_size / 2)
-                    # paste badge (no outer glow)
-                    img.paste(badge_resized, (paste_x, paste_y), badge_resized)
-            except Exception:
-                # fallback to colored bubble if badge missing or loading fails (solid)
-                d.ellipse((x1 + 16, y1 + 17, x1 + 60, y1 + 61), fill=(ac[0], ac[1], ac[2], 255))
-            d.text((x1 + 72, y1 + 20), name, font=bf, fill=IMAGE_TEXT_COLOR)
-            d.text((x1 + 72, y1 + 50), "直接输入关键词即可发送", font=hf, fill=(124, 138, 161))
-
-        footer_y = h - footer_height + 10
-        d.rounded_rectangle((34, footer_y + 4, IMAGE_WIDTH - 34, h - 14), radius=24, fill=(255, 255, 255, 74))
-        d.rounded_rectangle((34, footer_y, IMAGE_WIDTH - 34, h - 18), radius=24, fill=(255, 255, 255, 248), outline=(223, 228, 241, 255), width=1)
-        d.text((68, footer_y + 18), "直接输入语音名称即可发送 · /voice.list [页码] 可翻页", font=ff, fill=(106, 122, 147))
-
-        if total_pages > 1:
-            nav_parts = []
-            if page > 1:
-                nav_parts.append(f"上一页 /voice.list {page - 1}")
-            if page < total_pages:
-                nav_parts.append(f"下一页 /voice.list {page + 1}")
-            nav_text = " · ".join(nav_parts)
-            nav_box = d.textbbox((0, 0), nav_text, font=ff)
-            nav_width = nav_box[2] - nav_box[0]
-            d.text((IMAGE_WIDTH - nav_width - 68, footer_y + 18), nav_text, font=ff, fill=(245, 99, 170))
-
-        save_path = self.data_dir / f"voice_list_p{page}.png"
-        img.save(save_path)
-        return save_path
-
-    def _create_help_image(self, is_admin: bool) -> Path:
-        width = IMAGE_WIDTH
-        padding_x = 48
-        card_x = 48
-        card_width = width - padding_x * 2
-        top_y = 176
-        gap_y = 18
-
-        title_font = self._load_image_font(40, bold=True)
-        subtitle_font = self._load_image_font(20)
-        section_title_font = self._load_image_font(25, bold=True)
-        body_font = self._load_image_font(20)
-        footer_font = self._load_image_font(18)
-
-        sections = [
-            (
-                "快速说明",
-                [
-                    "直接输入语音关键词即可发送对应语音。",
-                    "支持本地 voices/、网页上传、/voice.add 三种添加方式。",
-                ],
-                (244, 114, 182),
-            ),
-            (
-                "触发模式",
-                [
-                    "direct（默认）：直接输入关键词触发。",
-                    "prefix：需使用 #voice 关键词 触发。",
-                    "llm：由大模型通过工具调用。",
-                ],
-                (96, 165, 250),
-            ),
-            (
-                "可用命令",
-                [
-                    "/voice.list [页码] - 查看可用语音列表",
-                    "随机语音 - 随机发送一条语音",
-                    "/voice.help - 显示此帮助",
-                ],
-                (45, 212, 191),
-            ),
-        ]
-
-        if is_admin:
-            sections.append(("管理员命令", [
-                "/voice.add 名字 - 引用语音消息添加新语音",
-                "/voice.delete 名字 - 删除通过 .add 添加的语音",
-                "/voice.reload - 重新加载语音列表",
-                "/voice.check - 查看当前用户权限",
-            ], (168, 85, 247)))
-
-        sections.append(("图片列表提示", [
-            "可在插件配置中开启 list_as_image，让 /voice.list 以图片形式展示。",
-            "分页可直接输入 /voice.list 2、/voice.list 3 继续翻页。",
-        ], (251, 191, 36)))
-
-        # measure heights
-        temp_img = Image.new("RGBA", (width, 1200), IMAGE_BG_COLOR_TOP)
-        temp_draw = ImageDraw.Draw(temp_img)
-        card_line_height = 30
-        section_title_height = 32
-        card_padding_y = 24
-
-        card_heights: List[int] = []
-        wrapped_sections: List[List[str]] = []
-        for _, items, _ in sections:
-            wrapped_lines: List[str] = []
-            for item in items:
-                wrapped_lines.extend(self._wrap_text_lines(temp_draw, item, body_font, card_width - 52))
-            wrapped_sections.append(wrapped_lines)
-            card_height = card_padding_y * 2 + section_title_height + 14 + len(wrapped_lines) * card_line_height + max(0, len(wrapped_lines) - 1) * 2
-            card_heights.append(card_height)
-
-        header_height = 156
-        footer_height = 84
-        gap_between_cards = gap_y
-        height = header_height + sum(card_heights) + gap_between_cards * (len(card_heights) - 1) + footer_height
-
-        img = Image.new("RGBA", (width, height), IMAGE_BG_COLOR_TOP)
-        self._fill_pjsk_background(img)
-
-        # decorative background
-        bg_overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        bgd = ImageDraw.Draw(bg_overlay)
-        bgd.ellipse((-120, -110, 340, 350), fill=(244, 114, 182, 68))
-        bgd.ellipse((width - 390, 10, width + 70, 470), fill=(45, 212, 191, 64))
-        bgd.ellipse((width * 0.26, -120, width * 0.64, 170), fill=(168, 85, 247, 44))
-        bgd.ellipse((width * 0.62, 44, width * 0.96, 310), fill=(96, 165, 250, 52))
-        bgd.ellipse((40, height - 240, 360, height + 80), fill=(251, 191, 36, 34))
-        img = Image.alpha_composite(img, bg_overlay)
-
-        draw = ImageDraw.Draw(img)
-
-        glass_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        glass_draw = ImageDraw.Draw(glass_layer)
-        header_box = (34, 24, width - 34, 146)
-        shadow_box = (header_box[0] + 4, header_box[1] + 6, header_box[2] + 4, header_box[3] + 6)
-        glass_draw.rounded_rectangle(shadow_box, radius=36, fill=(255, 255, 255, 0))
-        glass_draw.rounded_rectangle(header_box, radius=36, fill=(255, 255, 255, 0), outline=(255, 255, 255, 110), width=2)
-        img = Image.alpha_composite(img, glass_layer)
-        draw = ImageDraw.Draw(img)
-
-        draw.text((70, 42), "AiriVoice 使用帮助", font=title_font, fill=(30, 41, 59))
-        draw.text((70, 94), "一张图快速看懂如何使用、分页和管理语音", font=subtitle_font, fill=(106, 122, 147))
-
-        pill_y = 50
-        pill_entries = [
-            ("状态", "已就绪", (255, 241, 246), (245, 99, 170), 210),
-            ("模式", self.trigger_mode, (236, 249, 255), (70, 154, 244), 168),
-        ]
-        x_right = width - 68
-        gap_between = 14
-        for label, value, pill_bg, pill_fg, pill_w in reversed(pill_entries):
-            x0 = x_right - pill_w
-            x1 = x_right
-            value_font = self._load_image_font(18, bold=True)
-            value_box = draw.textbbox((0, 0), str(value), font=value_font)
-            label_box = draw.textbbox((0, 0), label, font=subtitle_font)
-            label_h = label_box[3] - label_box[1]
-            value_h = value_box[3] - value_box[1]
-            value_w = value_box[2] - value_box[0]
-            draw.rounded_rectangle((x0, pill_y, x1, pill_y + 48), radius=24, fill=pill_bg)
-            draw.text((x0 + 12, pill_y + (48 - label_h) / 2 - 1), label, font=subtitle_font, fill=(101, 116, 139))
-            draw.text((x1 - value_w - 12, pill_y + (48 - value_h) / 2 - 1), str(value), font=value_font, fill=pill_fg)
-            x_right = x0 - gap_between
-
-        section_y = top_y
-        section_bg_colors = [(255, 255, 255, 255)] * 5
-        for index, ((section_title, _, accent), wrapped_lines, card_height, card_bg) in enumerate(zip(sections, wrapped_sections, card_heights, section_bg_colors)):
-            y1 = section_y
-            y2 = y1 + card_height
-            draw.rounded_rectangle((card_x, y1, card_x + card_width, y2), radius=28, fill=(255, 255, 255, 255), outline=(223, 228, 241, 255), width=1)
-            draw.rounded_rectangle((card_x, y1, card_x + 6, y2), radius=6, fill=accent)
-            # try to load user-provided larger badge (psc2.png)
-            try:
-                badge_path2 = self.plugin_dir / "psc2.png"
-                with Image.open(badge_path2) as _bi2:
-                    badge_img2 = _bi2.convert("RGBA")
-                    badge_size2 = 44
-                    badge_resized2 = badge_img2.resize((badge_size2, badge_size2), Image.LANCZOS)
-                    paste_x = card_x + 18
-                    paste_y = y1 + 18
-                    img.paste(badge_resized2, (paste_x, paste_y), badge_resized2)
-            except Exception:
-                badge_cx = card_x + 40
-                badge_cy = y1 + (card_height // 2)
-                badge_r = 22
-                draw.ellipse((badge_cx - badge_r, badge_cy - badge_r, badge_cx + badge_r, badge_cy + badge_r), fill=(accent[0], accent[1], accent[2], 255))
-            draw.text((card_x + 70, y1 + 20), section_title, font=section_title_font, fill=(30, 41, 59))
-            text_y = y1 + 64
-            bullet_fill = (accent[0], accent[1], accent[2], int(255 * 0.8))
-            for line in wrapped_lines:
-                if not line:
-                    text_y += 8
-                    continue
-                draw.ellipse((card_x + 72, text_y + 10, card_x + 82, text_y + 20), fill=bullet_fill)
-                draw.text((card_x + 94, text_y), line, font=body_font, fill=IMAGE_TEXT_COLOR)
-                text_y += card_line_height
-            section_y = y2 + gap_between_cards
-
-        footer_y = height - footer_height + 10
-        draw.rounded_rectangle((34, footer_y + 4, width - 34, height - 14), radius=24, fill=(255, 255, 255, 74))
-        draw.rounded_rectangle((34, footer_y, width - 34, height - 18), radius=24, fill=(255, 255, 255, 248), outline=(223, 228, 241, 255), width=1)
-        draw.text((68, footer_y + 18), "直接输入语音名称即可发送 · /voice.list 可查看语音列表", font=footer_font, fill=(106, 122, 147))
-
-        save_path = self.data_dir / "voice_help.png"
-        img.save(save_path)
-        return save_path
-
-    # ==================== 指令（仅修改 list 和 help） ====================
-
-    @filter.command("voice.list")
+    @filter.command("语音列表", alias={"voice.list", "音频列表"})
     async def list_voices(self, event: AstrMessageEvent):
-        """列出当前可用语音，支持分页与图片模式。"""
-        if not self.sorted_keys:
-            yield event.plain_result("当前没有可用语音～\n将语音文件放入 voices/ 目录或通过网页上传")
+        """查看语音列表，可指定页码。"""
+        keys = list(self.sorted_keys)
+        if not keys:
+            yield event.plain_result("现在还没有语音哦～ 请管理员上传音频。")
             return
-
         args = (event.message_str or "").strip().split()
-        page = max(1, int(args[1])) if len(args) > 1 and args[1].isdigit() else 1
-
+        try:
+            page = int(args[1]) if len(args) > 1 else 1
+            if len(args) > 2 or page < 1:
+                raise ValueError
+        except (ValueError, OverflowError):
+            yield event.plain_result("请输入正确页码，例如：/语音列表 2")
+            return
+        size = IMAGE_PAGE_SIZE if self.list_as_image else PAGE_SIZE
+        pages = max(1, (len(keys) + size - 1) // size)
+        if page > pages:
+            yield event.plain_result(f"只有 {pages} 页哦～ 试试 /语音列表 {pages}")
+            return
+        names = keys[(page - 1) * size:page * size]
         if self.list_as_image:
-            img_path = self._create_voice_list_image(page)
-            yield event.chain_result([AstrImage.fromFileSystem(str(img_path))])
-        else:
-            total = len(self.sorted_keys)
-            total_pages = (total + PAGE_SIZE - 1) // PAGE_SIZE
-            if page > total_pages:
-                yield event.plain_result(f"页码过大～总共 {total_pages} 页")
+            try:
+                dark, art = await asyncio.to_thread(self._card_background)
+                png = await asyncio.to_thread(render_list, self._load_image_font, names,
+                                              page, len(keys), pages, self.trigger_mode, dark, art)
+                yield event.chain_result([AstrImage.fromBytes(png)])
                 return
-            start = (page - 1) * PAGE_SIZE
-            page_keys = self.sorted_keys[start:start + PAGE_SIZE]
+            except Exception as exc:
+                logger.warning(f"[AiriVoice] 列表图片生成失败，使用文字：{exc}")
+        nav = []
+        if page > 1:
+            nav.append(f"上一页：/语音列表 {page - 1}")
+        if page < pages:
+            nav.append(f"下一页：/语音列表 {page + 1}")
+        yield event.plain_result(
+            f"语音列表 · {page}/{pages} 页 · 共 {len(keys)} 个关键词\n"
+            + mode_hint(self.trigger_mode) + "\n\n"
+            + "\n".join(names) + "\n\n" + "\n".join(nav + ["帮助：/语音帮助"])
+        )
 
-            msg = f"📋 可用语音（第 {page}/{total_pages} 页，共 {total} 个）：\n\n"
-            msg += "\n".join(f"• {k}" for k in page_keys)
-            if total_pages > 1:
-                nav = []
-                if page > 1:
-                    nav.append(f"/voice.list {page-1} ← 上一页")
-                if page < total_pages:
-                    nav.append(f"/voice.list {page+1} → 下一页")
-                msg += "\n\n" + " | ".join(nav)
-            yield event.plain_result(msg)
-
-    @filter.command("voice.help")
+    @filter.command("语音帮助", alias={"voice.help", "音频帮助"})
     async def help(self, event: AstrMessageEvent):
-        """显示插件帮助图片，包含基础用法、命令和权限说明。"""
-        is_admin = self._check_admin(event)
-        img_path = self._create_help_image(is_admin)
-        yield event.chain_result([AstrImage.fromFileSystem(str(img_path))])
+        """新手语音使用指南。"""
+        admin = self._check_admin(event)
+        example = self._help_example()
+        try:
+            dark, art = await asyncio.to_thread(self._card_background)
+            png = await asyncio.to_thread(render_help, self._load_image_font,
+                                          self.trigger_mode, admin, example, dark, art)
+            yield event.chain_result([AstrImage.fromBytes(png)])
+            return
+        except Exception as exc:
+            logger.warning(f"[AiriVoice] 帮助图片生成失败，使用文字：{exc}")
+        lines = ["语音使用指南", mode_hint(self.trigger_mode)]
+        for heading, rows in help_groups(self.trigger_mode, admin, example):
+            lines.append("\n" + heading)
+            lines.extend(f"{cmd}：{desc}" for cmd, desc in rows)
+        yield event.plain_result("\n".join(lines))
+
+    @filter.command("语音", alias={"voice.send"})
+    async def voice_send_command(self, event: AstrMessageEvent):
+        """按名称发送语音；仅在非 LLM 模式启用。"""
+        if self.trigger_mode == "llm":
+            yield event.plain_result("当前为 AI 语音模式，请让 AI 帮你发送语音。")
+            return
+        parts = (event.message_str or "").strip().split(maxsplit=1)
+        if len(parts) < 2:
+            yield event.plain_result("请输入 /语音 名称，或发送 /语音列表 查看可用语音。")
+            return
+        name = match_trigger_keyword(parts[1].strip(), self.voice_map.keys(), False,
+                                     bool(self.config.get("case_insensitive_keyword_match", False)))
+        if name is None:
+            yield event.plain_result("没有找到这条语音～ 发送 /语音列表 看看其他语音。")
+            return
+        try:
+            yield event.chain_result([await self._record_for_voice(self.voice_map[name])])
+        except Exception as exc:
+            logger.warning(f"[AiriVoice] 点播失败：{exc}")
+            yield event.plain_result("这条语音暂时无法发送，请稍后再试。")
+
+    @filter.command("抽语音", alias={"voice.random"})
+    async def voice_random_command(self, event: AstrMessageEvent):
+        """随机抽取一条语音，可按名称筛选。"""
+        if self.trigger_mode == "llm":
+            yield event.plain_result("当前为 AI 语音模式，请让 AI 帮你随机发送语音。")
+            return
+        if not claim_random_dispatch(event):
+            return
+        parts = (event.message_str or "").strip().split(maxsplit=1)
+        keyword = parts[1].strip() if len(parts) > 1 else ""
+        candidates = [name for name in self.primary_voice_map if keyword in name]
+        if not candidates:
+            yield event.plain_result("没有找到匹配的语音～ 发送 /语音列表 查看。")
+            return
+        try:
+            yield event.chain_result([await self._record_for_voice(self.primary_voice_map[random.choice(candidates)])])
+        except Exception as exc:
+            logger.warning(f"[AiriVoice] 抽取语音失败：{exc}")
+            yield event.plain_result("语音暂时无法发送，请稍后再试。")
 
     # ==================== 以下为消息处理与管理命令 ====================
 
@@ -1392,6 +1019,8 @@ class AiriVoice(Star):
         # 优先使用原始消息判断前缀，避免用户必须发送 //随机...。
         raw_text = getattr(getattr(event, "message_obj", None), "raw_message", None)
         raw_text = raw_text.strip() if isinstance(raw_text, str) else None
+        if is_voice_command(text, raw_text, getattr(event, "is_at_or_wake_command", False)):
+            return
         current_extra_voice_pool = self._configured_extra_voice_pool()
         if current_extra_voice_pool != self.last_extra_voice_pool:
             logger.info("[AiriVoice] 检测到网页配置变化，自动刷新语音列表")
@@ -1526,8 +1155,8 @@ class AiriVoice(Star):
         async for result in self.random_command(event):
             yield result
 
-    @filter.command("voice.add")
-    async def voice_add(self, event: AstrMessageEvent, name: str):
+    @filter.command("添加语音", alias={"voice.add"})
+    async def voice_add(self, event: AstrMessageEvent, name: str = ""):
         """引用一条语音消息并将其保存为新语音。"""
         
         if not self._check_admin(event):
@@ -1538,8 +1167,10 @@ class AiriVoice(Star):
             yield event.plain_result("❌ 请引用一条语音消息后再使用此命令")
             return
             
+        parts = (event.message_str or "").strip().split(maxsplit=1)
+        name = parts[1].strip() if len(parts) > 1 else name
         if not name or name.strip() == "":
-            yield event.plain_result("❌ 请提供语音名称，例如：/voice.add 打卡啦摩托")
+            yield event.plain_result("❌ 请提供语音名称，例如：/添加语音 打卡啦摩托")
             return
             
         name = name.strip()
@@ -1584,11 +1215,16 @@ class AiriVoice(Star):
             logger.error(f"[AiriVoice] 保存语音失败：{e}")
             yield event.plain_result(f"❌ 保存语音失败：{str(e)}")
 
-    @filter.command("voice.delete")
-    async def voice_delete(self, event: AstrMessageEvent, name: str):
+    @filter.command("删除语音", alias={"voice.delete"})
+    async def voice_delete(self, event: AstrMessageEvent, name: str = ""):
         """删除通过 /voice.add 保存到用户目录中的语音。"""
         if not self._check_admin(event):
             yield event.plain_result("❌ 权限不足：此命令仅限管理员使用")
+            return
+        parts = (event.message_str or "").strip().split(maxsplit=1)
+        name = parts[1].strip() if len(parts) > 1 else name
+        if not name:
+            yield event.plain_result("请输入 /删除语音 名称")
             return
         file_path = self.voice_map.get(name)
         if not file_path:
@@ -1603,7 +1239,7 @@ class AiriVoice(Star):
             None,
         )
         if entry is None:
-            yield event.plain_result(f"⚠️ 只能删除通过 /voice.add 添加的语音，本地 voices/ 和网页上传的文件请手动管理")
+            yield event.plain_result(f"⚠️ 只能删除通过 /添加语音 添加的语音，其他音频请在 Airi音频 Page 管理")
             return
         try:
             self.catalog.delete(entry.id)
@@ -1616,7 +1252,7 @@ class AiriVoice(Star):
             logger.error(f"[AiriVoice] 删除语音失败：{e}")
             yield event.plain_result(f"❌ 删除失败：{str(e)}")
 
-    @filter.command("voice.reload")
+    @filter.command("重载语音", alias={"voice.reload"})
     async def voice_reload(self, event: AstrMessageEvent):
         """重新扫描受支持目录中的语音文件。"""
         if not self._check_admin(event):
@@ -1626,7 +1262,7 @@ class AiriVoice(Star):
         self.last_extra_voice_pool = self._configured_extra_voice_pool()
         yield event.plain_result(f"✅ 已重新加载，共 {len(self.primary_voice_map)} 个语音")
 
-    @filter.command("voice.check")
+    @filter.command("语音权限", alias={"voice.check"})
     async def check_permission(self, event: AstrMessageEvent):
         """查看当前用户是否拥有执行管理命令的权限。"""
         is_admin = self._check_admin(event)
