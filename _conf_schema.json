@@ -61,7 +61,7 @@
     "description": "语音列表是否以图片形式显示",
     "type": "bool",
     "default": true,
-    "hint": "开启后，/语音列表（兼容 /voice.list）以图片展示，每页 48 个关键词（三列紧凑布局）。"
+    "hint": "开启后，/语音列表（兼容 /voice.list）以图片展示，每页 60 个关键词（三列紧凑布局）。"
   },
   "extra_voice_pool": {
     "description": "额外语音文件池（网页上传）",
