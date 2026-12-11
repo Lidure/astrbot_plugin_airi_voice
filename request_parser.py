@@ -139,8 +139,11 @@ def is_voice_command(text, raw_text=None, awakened=False):
     raw = (raw_text or "").strip()
     value = (text or "").strip()
     for candidate in (raw, value):
-        if candidate.startswith("/") and candidate[1:].split(maxsplit=1)[0:1] and candidate[1:].split(maxsplit=1)[0] in _VOICE_COMMANDS:
-            return True
-    if awakened and value.split(maxsplit=1):
-        return value.split(maxsplit=1)[0] in _VOICE_COMMANDS
+        if candidate.startswith("/"):
+            parts = candidate[1:].split(maxsplit=1)
+            if parts and parts[0] in _VOICE_COMMANDS:
+                return True
+    parts = value.split(maxsplit=1)
+    if awakened and parts:
+        return parts[0] in _VOICE_COMMANDS
     return False
