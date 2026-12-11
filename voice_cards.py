@@ -26,11 +26,16 @@ def background(plugin_dir, data_dir, config, now=None):
             prefix = "dark-" if dark else "light-"
         elif mode == "gallery":
             root = Path(data_dir).parent / "astrbot_plugin_airi_gallery" / "gallery"
-            folder = root / str(config.get("voice_card_gallery_category", "AI绘图") or "AI绘图")
+            category = str(config.get("voice_card_gallery_category", "AI绘图") or "AI绘图").strip()
+            folder = root / category
             prefix = ""
             # A category must be an immediate child of the gallery.
             if folder.resolve().parent != root.resolve():
                 return dark, None
+            # Airi gallery stores the Poke illustrations in separate light/dark categories.
+            themed = root / (category + ("暗" if dark else "亮"))
+            if themed.resolve().parent == root.resolve() and themed.is_dir():
+                folder = themed
         else:
             return dark, None
         candidates = [p for p in folder.iterdir()
