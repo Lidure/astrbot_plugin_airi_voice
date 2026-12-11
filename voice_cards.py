@@ -7,7 +7,9 @@ import random
 from PIL import Image, ImageDraw, ImageOps
 
 WIDTH = 1080
-PAGE_SIZE = 16
+PAGE_SIZE = 48
+LIST_WIDTH = 1440
+LIST_COLUMNS = 3
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 LIGHT = ("#FFF0F6", "#FFF9FC", "#43243C", "#775368", "#A33268", "#F6DFEB")
 DARK = ("#221B30", "#30263D", "#FFF5FC", "#E6C8DF", "#FFB4D9", "#533B55")
@@ -173,33 +175,93 @@ def render_help(font, mode, admin, example, dark=False, art=None):
     return _png(image)
 
 
+def _list_image_bytes(image, illustrated):
+    """Preserve full resolution and avoid chroma blur on colored text."""
+    buf = BytesIO()
+    if illustrated:
+        image.save(buf, format="JPEG", quality=88, subsampling=0, optimize=True)
+    else:
+        image.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def _list_canvas(height, dark, art):
+    base, _, _, _, accent, soft = DARK if dark else LIGHT
+    image = Image.new("RGB", (LIST_WIDTH, height), base)
+    if art is None:
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((1000, -240, 1640, 390), fill=soft)
+        draw.ellipse((1210, 115, 1550, 455), outline=accent, width=3)
+        return image
+
+    natural = round(art.height * LIST_WIDTH / art.width)
+    art_h = min(height, max(360, natural))
+    fitted = ImageOps.fit(art, (LIST_WIDTH, art_h), method=Image.Resampling.LANCZOS,
+                          centering=(0.5, 0.68))
+    image.paste(fitted, (0, 0))
+    if art_h < height:
+        fade_h = min(180, art_h)
+        mask = Image.new("L", (LIST_WIDTH, fade_h))
+        md = ImageDraw.Draw(mask)
+        for y in range(fade_h):
+            md.line((0, y, LIST_WIDTH, y), fill=round(255 * y / max(1, fade_h - 1)))
+        image.paste(Image.new("RGB", mask.size, base), (0, art_h - fade_h), mask)
+    return image
+
+
 def render_list(font, names, page, total, pages, mode, dark=False, art=None):
     _, panel, ink, muted, accent, soft = DARK if dark else LIGHT
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    name_font = font(34, True)
+    name_font = font(43, True)
+    margin, gutter, inset = 32, 14, 20
+    cell_w = (LIST_WIDTH - 2 * margin - (LIST_COLUMNS - 1) * gutter) // LIST_COLUMNS
     rows = []
-    for i in range(0, len(names), 2):
-        cells = [_wrap(measure, name, name_font, 404) for name in names[i:i+2]]
-        rows.append((cells, max(100, 48 + max(map(len, cells)) * 44)))
-    height = max(590, 390 + sum(h + 16 for _, h in rows) + 118)
-    image = _canvas(height, dark, art, font, "语音列表", f"共 {total} 个关键词  /  第 {page} 页，共 {pages} 页", mode_hint(mode))
+    for i in range(0, len(names), LIST_COLUMNS):
+        cells = [_wrap(measure, name, name_font, cell_w - 2 * inset)
+                 for name in names[i:i + LIST_COLUMNS]]
+        rows.append((cells, max(72, 18 + max(map(len, cells)) * 54)))
+
+    header_h, footer_h, row_gap = 250, 122, 8
+    content_h = sum(h for _, h in rows) + max(0, len(rows) - 1) * row_gap
+    height = max(470, header_h + content_h + footer_h + 20)
+    image = _list_canvas(height, dark, art)
     draw = ImageDraw.Draw(image)
-    y = 370
-    for cells, h in rows:
+
+    # Compact header: leave space at the right for the original illustration.
+    _panel(image, (margin, 24, 1000 if art is not None else LIST_WIDTH - margin, 160), panel, 230)
+    draw.text((58, 32), "AIRI / VOICE", font=font(25, True), fill=accent)
+    draw.text((58, 62), "语音列表", font=font(58, True), fill=ink)
+    summary = f"{total} 个关键词 · {page}/{pages} 页"
+    draw.text((330, 85), summary, font=font(37, True), fill=muted)
+    _panel(image, (margin, 174, LIST_WIDTH - margin, 234), panel, 238)
+    draw.text((58, 184), mode_hint(mode), font=font(36, True), fill=accent)
+
+    # A shared high-opacity surface keeps text legible even over busy artwork.
+    if rows:
+        _panel(image, (margin, header_h - 4, LIST_WIDTH - margin, header_h + content_h + 4),
+               panel, 235)
+    y = header_h
+    for row_index, (cells, h) in enumerate(rows):
         for col, lines in enumerate(cells):
-            x = 36 + col * 514
-            _panel(image, (x, y, x + 494, y + h), panel)
-            draw.ellipse((x + 18, y + 22, x + 48, y + 52), fill=soft)
-            draw.polygon([(x + 29, y + 29), (x + 29, y + 45), (x + 41, y + 37)], fill=accent)
-            for idx, line in enumerate(lines):
-                draw.text((x + 62, y + 20 + idx * 44), line, font=name_font, fill=ink)
-        y += h + 16
-    _panel(image, (36, height - 132, 1044, height - 28), panel)
+            x = margin + col * (cell_w + gutter)
+            if row_index % 2 == 0:
+                draw.rounded_rectangle((x + 5, y + 3, x + cell_w - 5, y + h - 3),
+                                       radius=14, fill=soft)
+            # Never truncate a keyword; users need the complete name to send it.
+            ty = y + (h - len(lines) * 54) // 2
+            for line in lines:
+                draw.text((x + inset, ty), line, font=name_font, fill=ink)
+                ty += 54
+        y += h + row_gap
+
+    footer_y = height - footer_h
+    _panel(image, (margin, footer_y, LIST_WIDTH - margin, height - 20), panel, 238)
     nav = []
     if page > 1:
         nav.append(f"上一页 /语音列表 {page - 1}")
     if page < pages:
         nav.append(f"下一页 /语音列表 {page + 1}")
-    draw.text((64, height - 117), "    ".join(nav) or "已经是最后一页", font=font(29, True), fill=accent)
-    draw.text((64, height - 72), "不知道怎么用？发送 /语音帮助", font=font(28), fill=muted)
-    return _png(image)
+    draw.text((58, footer_y + 10), "     ·     ".join(nav) or "已经是最后一页",
+              font=font(34, True), fill=accent)
+    draw.text((58, footer_y + 55), "使用帮助：/语音帮助", font=font(32), fill=muted)
+    return _list_image_bytes(image, art is not None)
