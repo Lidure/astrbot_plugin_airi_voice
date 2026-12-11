@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.12.2-orange?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-2.13.0-orange?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -58,8 +58,7 @@ https://vocalremover.org/zh/cutter
 ---
 
 ## 🎮 使用指南
-输入/voice.help获取说明：
-<img width="1360" height="1220" alt="ea24bd41e4f7faf17f42d6a6c75599d6" src="https://github.com/user-attachments/assets/4a662bfe-347a-4c95-81d5-f2634f85554e" />
+发送 `/语音帮助` 打开新版新手指南；发送 `/语音列表` 浏览语音。旧命令 `/voice.help` 和 `/voice.list` 继续兼容。
 
 ### 1. 触发语音
 配置好语音文件后，只需在聊天框输入对应的**关键词**即可。
@@ -72,10 +71,10 @@ https://vocalremover.org/zh/cutter
 > *   Airi 回复：*(发送 `汪大吼.wav` 的语音)*
 
 ### 2. 查看列表
-输入 `/voice.list` 查看所有可用的语音关键词。
-*   支持分页查看：`/voice.list 2`
+输入 `/语音列表` 查看所有可用的语音关键词。
+*   支持分页查看：`/语音列表 2`
 *   自动统计总数与页码，清晰易读。
-<img width="1360" height="2318" alt="64bebc3362e9a3729979a3f9a0459cfe" src="https://github.com/user-attachments/assets/4d0708dc-aae4-4693-933c-e97727ab6dff" />
+图片列表每页 60 个关键词（三列紧凑布局），顶部仅保留简短信息栏，保留清晰插画背景和半透明卡片，长关键词完整换行。列表图优先高质量编码，并限制在 3 MB（3,000,000 字节）以内；无法满足时回退文字。
 
 ### 3. 触发模式切换
 在插件配置页面可调整触发逻辑，避免日常聊天误触：
@@ -83,7 +82,7 @@ https://vocalremover.org/zh/cutter
 | 模式 | 说明 | 适用场景 |
 | :--- | :--- | :--- |
 | **Direct (直接模式)** 👈 *默认* | 直接发送关键词即可触发 | 亲友群、专用频道 |
-| **Prefix (前缀模式)** | 必须发送 `#voice 关键词` 才触发 | 大群、公共频道，防止误触 |
+| **Prefix (前缀模式)** | 发送 `/语音 名称` 或 `#voice 关键词` 才触发 | 大群、公共频道，防止误触 |
 | **LLM 模式** | 仅在需要由大模型自动选择并发送语音时启用，会为当前会话注册 `airi_*` LLM 工具 | 与 Agent 对话、需要“智能选语音”的场景 |
 
 > 💡 可在插件配置中开启 `fuzzy_keyword_match`（模糊匹配）。开启后，用户消息只要包含主关键词或额外关键词即可触发；整句精确匹配优先，否则选择命中的最长关键词。Prefix 模式仍要求 `#voice` 前缀，LLM 模式不受该开关影响。默认关闭。
@@ -104,7 +103,7 @@ bot 回复的文本只要包含任意语音关键词，就会自动追加对应�
 
 ## 🖥️ Airi音频🌸：音频与关键词管理 Page
 
-**当前版本：v2.12.2**。修复 Page 无法删除额外配置文件池音频的问题：经确认后永久删除服务器上的原始音频，并同步移除 `extra_voice_pool` 的配置引用；不存在的文件也可清理失效引用。保存配置失败时不会删除原文件，删除文件失败时会尝试恢复配置。请务必提前备份。
+**v2.12.2 修复记录**。修复 Page 无法删除额外配置文件池音频的问题：经确认后永久删除服务器上的原始音频，并同步移除 `extra_voice_pool` 的配置引用；不存在的文件也可清理失效引用。保存配置失败时不会删除原文件，删除文件失败时会尝试恢复配置。请务必提前备份。
 
 **插件显示名称与 Page 标题均为「Airi音频🌸」**。内部插件标识仍为 `astrbot_plugin_airi_voice`，Page 路径仍为 `pages/airi-voice/index.html`，不影响原有配置和语音数据。
 
@@ -146,7 +145,7 @@ v2.9.9 修复 WebUI 上传音频时出现 `Request failed with status code 404` 
 | `/随机关键词` | 仅在开启 `enable_prefix`（随机前缀）时触发 |
 | `//随机关键词` | 不触发 |
 
-其他触发模式：`trigger_mode=prefix` 要求使用 `#voice 关键词`，适合需要显式前缀的场景；`trigger_mode=llm` 不进行普通关键词匹配，仅向大模型注册语音工具，由大模型调用语音功能。
+其他触发模式：`trigger_mode=prefix` 要求使用 `/语音 名称` 或 `#voice 关键词`，适合需要显式前缀的场景；`trigger_mode=llm` 不进行普通关键词匹配，仅向大模型注册语音工具，由大模型调用语音功能。
 
 ### WebUI 安全限制
 
@@ -220,17 +219,22 @@ v2.9.9 修复 WebUI 上传音频时出现 `Request failed with status code 404` 
 
 ## 📋 命令速查表
 
-| 命令 | 权限 | 说明 |
-| :--- | :---: | :--- |
-| `[关键词]` | 全员 | 直接输入关键词发送对应语音 |
-| `/随机语音` | 全员 | 随机发送一条语音 |
-| `#voice [关键词]` | 全员 | 前缀模式下触发语音 |
-| `/voice.list [页码]` | 全员 | 查看可用语音列表（支持分页） |
-| `/voice.help` | 全员 | 显示帮助信息与当前模式 |
-| `/voice.check` | 全员 | 检查当前用户权限状态 |
-| `/voice.add 名字` | 🔒 管理员 | **引用语音消息**添加新语音 🆕 |
-| `/voice.delete 名字` | 🔒 管理员 | 删除通过 voice.add 添加的语音 🆕 |
-| `/voice.reload` | 🔒 管理员 | 强制重新扫描并加载语音列表 |
+| 推荐命令 | 旧命令 | 用途 |
+| :--- | :--- | :--- |
+| `/语音帮助` | `/voice.help` | 新手指南 |
+| `/语音列表 [页码]` | `/voice.list [页码]` | 浏览语音 |
+| `/语音 名称` | `/voice.send 名称`（新增英文别名） | 点播语音 |
+| `/抽语音 [关键词]` | `/voice.random [关键词]`（新增英文别名） | 随机抽取 |
+| `/语音权限` | `/voice.check` | 查看管理权限 |
+| `/添加语音 名称` | `/voice.add 名称` | 管理员引用语音添加 |
+| `/删除语音 名称` | `/voice.delete 名称` | 管理员删除聊天添加的语音 |
+| `/重载语音` | `/voice.reload` | 管理员刷新语音库 |
+
+直接输入关键词、`#voice 关键词`、旧随机触发方式均保留原有配置约束。新点播和抽取命令在 direct / prefix 模式使用；LLM 模式仍由 AI 调用语音工具。
+
+### 卡片背景
+
+插件配置中的 **语音卡片背景来源** 可选择 builtin（默认）、gallery（Airi画廊本地图库）、poke（Airi Core Poke排行插画库）。画廊分类默认 AI绘图，优先按亮暗选择实际的 AI绘图亮 / AI绘图暗 分类，也可指定其他分类；亮暗模式默认 auto，按北京时间 06:00–17:59 切换亮色，其他时间暗色。无图或未安装相应插件时自动使用内置背景，无需网络。
 
 ---
 
