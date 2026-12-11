@@ -122,7 +122,7 @@
     "description": "画廊背景分类",
     "type": "string",
     "default": "AI绘图",
-    "hint": "仅 gallery 模式生效，填写画廊分类名，例如 AI绘图。仅读取本地图库，不联网。"
+    "hint": "仅 gallery 模式生效。默认 AI绘图，自动选 AI绘图亮/AI绘图暗；也可填写任意实际分类名，优先同名亮暗分类，不存在则使用原分类。仅读取本地图库。"
   },
   "voice_card_theme": {
     "description": "语音卡片亮暗模式",
