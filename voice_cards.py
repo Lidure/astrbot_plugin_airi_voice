@@ -92,7 +92,7 @@ def _wrap(draw, text, font, width):
     return lines + [line]
 
 
-def _panel(image, box, fill, alpha=240):
+def _panel(image, box, fill, alpha=213):
     ImageDraw.Draw(image, "RGBA").rounded_rectangle(box, 28, fill=(*_rgb(fill), alpha))
 
 
@@ -109,7 +109,7 @@ def _canvas(height, dark, art, font, title, subtitle, hint):
         natural = round(art.height * WIDTH / art.width)
         art_h = min(height, max(360, natural))
         fitted = ImageOps.fit(art, (WIDTH, art_h), method=Image.Resampling.LANCZOS,
-                              centering=(0.5, 0.45))
+                              centering=(0.5, 0.68))
         image.paste(fitted, (0, 0))
         if art_h < height:
             fade_h = min(160, art_h)
@@ -122,10 +122,10 @@ def _canvas(height, dark, art, font, title, subtitle, hint):
     else:
         draw.ellipse((720, -190, 1260, 350), fill=soft)
         draw.ellipse((870, 120, 1150, 400), outline=accent, width=3)
-    _panel(image, (36, 36, 1044, 246), panel, 222)
+    _panel(image, (36, 36, 740 if art is not None else 1044, 246), panel, 224)
     draw.text((66, 58), "AIRI  /  VOICE", font=font(24, True), fill=accent)
     draw.text((66, 92), title, font=font(58, True), fill=ink)
-    draw.text((68, 176), subtitle, font=font(30), fill=muted)
+    draw.text((68, 176), subtitle, font=font(28), fill=muted)
     _panel(image, (36, 270, 1044, 346), panel)
     draw.text((64, 289), hint, font=font(32, True), fill=accent)
     return image
@@ -148,7 +148,7 @@ def render_help(font, mode, admin, example, dark=False, art=None):
                  for cmd, detail in rows]
         prepared.append((heading, items, 86 + sum(46 * len(c) + 39 * len(d) + 22 for c, d in items)))
     height = 380 + sum(h + 20 for _, _, h in prepared) + 58
-    image = _canvas(height, dark, art, font, "语音使用指南", "第一次使用？照着下面的例子发送即可", mode_hint(mode))
+    image = _canvas(height, dark, art, font, "语音使用指南", "第一次使用？照着例子发送即可", mode_hint(mode))
     draw = ImageDraw.Draw(image)
     y = 370
     for heading, items, h in prepared:
