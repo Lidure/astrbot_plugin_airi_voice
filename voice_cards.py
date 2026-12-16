@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageOps
 WIDTH = 1080
 PAGE_SIZE = 60
 LIST_MAX_BYTES = 3_000_000
-LIST_WIDTH = 1800
+LIST_WIDTH = 2160
 LIST_COLUMNS = 3
 LIST_MAX_HEIGHT = 12000
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
@@ -189,6 +189,13 @@ def _list_image_bytes(image, illustrated):
         image.save(buf, format="JPEG", quality=quality, subsampling=0, optimize=True)
         if buf.tell() <= LIST_MAX_BYTES:
             return buf.getvalue()
+    # On exceptionally detailed backgrounds, keep full resolution but allow
+    # chroma subsampling before falling back to text.
+    for quality in (65, 55, 45, 38, 32):
+        buf = BytesIO()
+        image.save(buf, format="JPEG", quality=quality, subsampling=2, optimize=True)
+        if buf.tell() <= LIST_MAX_BYTES:
+            return buf.getvalue()
     # The caller falls back to plain text rather than sending an oversized
     # image or silently shrinking the type below its intended readable size.
     raise ValueError("voice list image exceeds 3 MB")
@@ -207,7 +214,7 @@ def _list_canvas(height, dark, art):
                                 centering=(0.5, 0.28))
         fitted = art.resize((LIST_WIDTH, max(1, natural)), Image.Resampling.LANCZOS)
         image.paste(fitted, (0, 0))
-        fade_h = min(180, natural)
+        fade_h = min(360, max(180, height - natural), natural)
         fade = Image.new("L", (LIST_WIDTH, fade_h))
         fd = ImageDraw.Draw(fade)
         for y in range(fade_h):
@@ -216,9 +223,9 @@ def _list_canvas(height, dark, art):
         return image
 
     draw = ImageDraw.Draw(image)
-    draw.ellipse((960, -250, 1690, 480), fill=soft)
+    draw.ellipse((LIST_WIDTH - 840, -250, LIST_WIDTH + 150, 520), fill=soft)
     draw.ellipse((-280, height - 460, 480, height + 280), fill=soft)
-    draw.ellipse((1170, 100, 1570, 500), outline=accent, width=2)
+    draw.ellipse((LIST_WIDTH - 630, 100, LIST_WIDTH - 230, 500), outline=accent, width=2)
     return image
 
 
@@ -260,9 +267,9 @@ def _list_opacity(dark):
 
 
 def _list_geometry(columns):
-    margin, gutter, inset = 54, 44, 30
+    margin, gutter, inset = 64, 54, 34
     cell_w = (LIST_WIDTH - 2 * margin - (columns - 1) * gutter) // columns
-    size = 70 if columns == 2 else 64
+    size = 82 if columns == 2 else 76
     return margin, gutter, inset, cell_w, size
 
 
@@ -285,8 +292,8 @@ def _list_groups(font, names, columns, layout="spacious"):
     _, _, inset, cell_w, size = _list_geometry(columns)
     nf = font(size)
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    line_h = size + 18
-    row_h = 100 if layout == "compact" else 136
+    line_h = size + 22
+    row_h = 118 if layout == "compact" else 166
     # Contiguous columns preserve the existing sorted order when read vertically.
     count = (len(names) + columns - 1) // columns
     if not count:
@@ -299,7 +306,7 @@ def _list_groups(font, names, columns, layout="spacious"):
             if len(name) > 2048:
                 raise ValueError("voice keyword too long for image")
             lines = _wrap(measure, name, nf, cell_w - 2 * inset - 4)
-            group.append((lines, max(row_h, len(lines) * line_h + (24 if layout == "compact" else 38))))
+            group.append((lines, max(row_h, len(lines) * line_h + (28 if layout == "compact" else 50))))
         groups.append(group)
     if layout != "compact":
         # Align shared row baselines without changing vertical reading order.
@@ -310,6 +317,18 @@ def _list_groups(font, names, columns, layout="spacious"):
     return groups
 
 
+def _list_art_extra(height, art, rows):
+    """Use modest extra row spacing to reveal a tall original illustration.
+
+    Never pad short pages just to fill the image, and never stretch artwork.
+    """
+    if art is None or rows < 8:
+        return 0
+    natural = round(art.height * LIST_WIDTH / art.width)
+    return max(0, min(natural - height, height // 6, rows * 32,
+                      LIST_MAX_HEIGHT - height))
+
+
 def render_list(font, names, page, total, pages, mode, dark=False, art=None,
                 layout="spacious"):
     _, panel, ink, muted, accent, soft = DARK if dark else LIGHT
@@ -318,31 +337,39 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None,
     columns = _list_columns(font, names, layout)
     margin, gutter, inset, cell_w, size = _list_geometry(columns)
     name_font = font(size)
-    line_h = size + 18
+    line_h = size + 22
     groups = _list_groups(font, names, columns, layout)
-    header_h, footer_h = 224, 144
-    column_pad = 20
-    content_h = max(136, max((sum(h for _, h in group) for group in groups), default=0)) + 2 * column_pad
+    header_h, footer_h = 264, 166
+    column_pad = 28
+    content_h = max(166, max((sum(h for _, h in group) for group in groups), default=0)) + 2 * column_pad
     height = header_h + content_h + footer_h
+    rows = max(map(len, groups), default=0)
+    extra = _list_art_extra(height, art, rows) if layout != "compact" else 0
+    if extra:
+        quotient, remainder = divmod(extra, rows)
+        groups = [[(lines, h + quotient + (i < remainder))
+                   for i, (lines, h) in enumerate(group)] for group in groups]
+        content_h += extra
+        height += extra
     if height > LIST_MAX_HEIGHT:
         raise ValueError("voice list is too tall for image")
     image = _list_canvas(height, dark, art)
     illustrated = art is not None
 
     # Compact header: title, page count and the actual mode-specific command.
-    _glass(image, (margin, 32, LIST_WIDTH - margin, 188), dark, illustrated, True)
+    _glass(image, (margin, 40, LIST_WIDTH - margin, 220), dark, illustrated, True)
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((margin + 26, 52, margin + 35, 104), radius=4, fill=accent)
-    _centered_text(draw, margin + 52, 44, 72, "语音列表", font(60, True), ink, panel)
+    draw.rounded_rectangle((margin + 30, 63, margin + 41, 125), radius=4, fill=accent)
+    _centered_text(draw, margin + 62, 52, 86, "语音列表", font(72, True), ink, panel)
     meta = f"共 {total} 个关键词  ·  {page}/{pages} 页"
-    meta_font = font(44)
+    meta_font = font(52)
     meta_w = draw.textlength(meta, font=meta_font)
-    _centered_text(draw, int(LIST_WIDTH - margin - 30 - meta_w), 44, 72,
+    _centered_text(draw, int(LIST_WIDTH - margin - 36 - meta_w), 52, 86,
                    meta, meta_font, ink, panel)
     hint = mode_hint(mode)
     if mode != "llm":
         hint += "  ·  /抽语音"
-    _centered_text(draw, margin + 52, 120, 52, hint, font(43), ink, panel)
+    _centered_text(draw, margin + 62, 143, 62, hint, font(50), ink, panel)
 
     # One glass surface per column, not one box per keyword.
     # Keep the original art sharp and only tint the reading areas.
@@ -352,7 +379,7 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None,
         y = header_h
         end = y + content_h
         ImageDraw.Draw(image, "RGBA").rounded_rectangle(
-            (x, y, x + cell_w, end), radius=26, fill=(*_rgb(panel), alpha))
+            (x, y, x + cell_w, end), radius=30, fill=(*_rgb(panel), alpha))
         y += column_pad
         for i, (lines, h) in enumerate(group):
             draw = ImageDraw.Draw(image)
@@ -366,8 +393,8 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None,
                     fill=(*_rgb(ink), 38), width=2)
             y += h
 
-    footer_y = header_h + content_h + 26
-    _glass(image, (margin, footer_y, LIST_WIDTH - margin, height - 30),
+    footer_y = header_h + content_h + 34
+    _glass(image, (margin, footer_y, LIST_WIDTH - margin, height - 38),
            dark, illustrated, True)
     draw = ImageDraw.Draw(image)
     nav = []
@@ -376,10 +403,10 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None,
     if page < pages:
         nav.append(f"下一页 /语音列表 {page + 1}")
     nav_text = "  ·  ".join(nav) or "全部已显示"
-    nav_font = font(42)
-    _centered_text(draw, margin + 24, footer_y, height - 30 - footer_y,
+    nav_font = font(50)
+    _centered_text(draw, margin + 24, footer_y, height - 38 - footer_y,
                    "/语音帮助", nav_font, ink, panel)
     nav_w = draw.textlength(nav_text, font=nav_font)
     _centered_text(draw, int(LIST_WIDTH - margin - 24 - nav_w), footer_y,
-                   height - 30 - footer_y, nav_text, nav_font, ink, panel)
+                   height - 38 - footer_y, nav_text, nav_font, ink, panel)
     return _list_image_bytes(image, illustrated)
