@@ -26,12 +26,12 @@ from astrbot.core.astr_agent_context import AstrAgentContext
 if __package__:
     from .audio_compat import AudioSendCompat, prepare_voice_path
     from .web_api import dashboard_request_is_admin, register_web_features
-    from .request_parser import claim_random_dispatch, match_trigger_keyword, parse_request, is_voice_command
+    from .request_parser import claim_random_dispatch, match_trigger_keyword, parse_request, is_voice_command, compact_list_page, COMPACT_LIST_PATTERN
     from .voice_catalog import ALLOWED_EXTENSIONS, CatalogError, VoiceCatalog
 else:
     from audio_compat import AudioSendCompat, prepare_voice_path
     from web_api import dashboard_request_is_admin, register_web_features
-    from request_parser import claim_random_dispatch, match_trigger_keyword, parse_request, is_voice_command
+    from request_parser import claim_random_dispatch, match_trigger_keyword, parse_request, is_voice_command, compact_list_page, COMPACT_LIST_PATTERN
     from voice_catalog import ALLOWED_EXTENSIONS, CatalogError, VoiceCatalog
 
 try:
@@ -613,7 +613,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
     "airi_voice",
     "lidure",
     "输入关键词发送对应语音",
-    "2.13.2",
+    "2.13.3",
     "https://github.com/Lidure/astrbot_plugin_airi_voice",
 )
 class AiriVoice(Star):
@@ -909,17 +909,44 @@ class AiriVoice(Star):
     @filter.command("语音列表", alias={"voice.list", "音频列表"})
     async def list_voices(self, event: AstrMessageEvent):
         """查看语音列表，可指定页码。"""
+        args = (event.message_str or "").strip().split()
+        page_text = args[1] if len(args) == 2 else "1" if len(args) <= 1 else ""
+        async for result in self._render_voice_list(event, page_text):
+            yield result
+
+    @filter.regex(COMPACT_LIST_PATTERN)
+    async def list_voices_compact(self, event: AstrMessageEvent):
+        """Accept /语音列表2 without bypassing the normal wake-prefix rules."""
+        if not getattr(event, "is_at_or_wake_command", False):
+            return
+        # A double slash is not a valid single-prefix command.
+        raw = getattr(getattr(event, "message_obj", None), "raw_message", None)
+        if isinstance(raw, str) and raw.strip().startswith("//"):
+            return
+        if event.message_str.strip().startswith("/") and event.get_extra("_consumed_wake_prefix") == "/":
+            return
+        page_text = compact_list_page(event.message_str)
+        if page_text is None:
+            return
+        async for result in self._render_voice_list(event, page_text):
+            yield result
+
+    async def _render_voice_list(self, event: AstrMessageEvent, page_text: str):
+        # One shared dispatch path for both forms; avoid duplicate replies if
+        # an adapter or future filter matches the same event twice.
+        if getattr(event, "_airi_voice_list_dispatched", False):
+            return
+        event._airi_voice_list_dispatched = True
         keys = list(self.sorted_keys)
         if not keys:
             yield event.plain_result("现在还没有语音哦～ 请管理员上传音频。")
             return
-        args = (event.message_str or "").strip().split()
         try:
-            page = int(args[1]) if len(args) > 1 else 1
-            if len(args) > 2 or page < 1:
+            page = int(page_text)
+            if page < 1:
                 raise ValueError
         except (ValueError, OverflowError):
-            yield event.plain_result("请输入正确页码，例如：/语音列表 2")
+            yield event.plain_result("请输入正确页码，例如：/语音列表 2 或 /语音列表2")
             return
         size = IMAGE_PAGE_SIZE if self.list_as_image else PAGE_SIZE
         pages = max(1, (len(keys) + size - 1) // size)

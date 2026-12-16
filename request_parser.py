@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import inspect
+import re
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,16 @@ def parse_request(
     return ParsedRequest("keyword", text)
 
 
+# Anchor the whole message: do not treat conversational substrings as commands.
+COMPACT_LIST_PATTERN = r"^/?(?:语音列表|音频列表|voice\.list)([0-9]+)$"
+_compact_list_re = re.compile(COMPACT_LIST_PATTERN)
+
+
+def compact_list_page(text: str) -> str | None:
+    match = _compact_list_re.fullmatch((text or "").strip())
+    return match.group(1) if match else None
+
+
 _VOICE_COMMANDS = frozenset({
     "语音列表", "音频列表", "语音帮助", "音频帮助", "语音", "抽语音",
     "添加语音", "删除语音", "重载语音", "语音权限",
@@ -140,10 +151,12 @@ def is_voice_command(text, raw_text=None, awakened=False):
     value = (text or "").strip()
     for candidate in (raw, value):
         if candidate.startswith("/"):
+            if compact_list_page(candidate) is not None:
+                return True
             parts = candidate[1:].split(maxsplit=1)
             if parts and parts[0] in _VOICE_COMMANDS:
                 return True
     parts = value.split(maxsplit=1)
     if awakened and parts:
-        return parts[0] in _VOICE_COMMANDS
+        return parts[0] in _VOICE_COMMANDS or compact_list_page(value) is not None
     return False
