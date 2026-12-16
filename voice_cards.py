@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import random
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageOps, ImageFont
 
 WIDTH = 1080
 PAGE_SIZE = 60
@@ -238,19 +238,64 @@ def _centered_text(draw, x, y, h, value, font, ink, halo, stroke=0):
               stroke_width=stroke, stroke_fill=halo)
 
 
-def render_list(font, names, page, total, pages, mode, dark=False, art=None):
+def _list_tile(image, box, dark, illustrated):
+    """Retain the deployed card shape, but improve its boundary and text contrast."""
+    _, panel, _, _, _, _ = DARK if dark else LIGHT
+    x, y, r, b = box
+    d = ImageDraw.Draw(image, "RGBA")
+    d.rounded_rectangle((x+1, y+3, r+1, b+3), radius=20,
+                        fill=(23, 16, 35, 42) if dark else (125, 76, 103, 24))
+    d.rounded_rectangle(box, radius=20,
+                        fill=(*_rgb(panel), (207 if dark else 190) if illustrated else 234),
+                        outline=(235, 179, 224, 190) if dark else (198, 147, 174, 185), width=3)
+    d.rounded_rectangle((x+3, y+3, r-3, b-3), radius=17,
+                        outline=(255, 225, 246, 80) if dark else (255, 255, 255, 180), width=1)
+
+
+def _list_font_factory(fallback, font_path, texts):
+    """Optional plugin-local rounded font; fall back if missing or incomplete."""
+    if not font_path:
+        return fallback
+    try:
+        probe = ImageFont.truetype(str(font_path), 43)
+        missing = probe.getmask("\U0010ffff")
+        signature = (missing.size, bytes(missing))
+        for char in set("".join(texts)):
+            if char.isspace():
+                continue
+            mask = probe.getmask(char)
+            if not mask.getbbox() or (mask.size, bytes(mask)) == signature:
+                return fallback
+        cache = {43: probe}
+        def load(size, bold=False):
+            if size not in cache:
+                try:
+                    cache[size] = ImageFont.truetype(str(font_path), size)
+                except (OSError, ValueError):
+                    return fallback(size, bold)
+            return cache[size]
+        return load
+    except (OSError, ValueError):
+        return fallback
+
+
+def render_list(font, names, page, total, pages, mode, dark=False, art=None, font_path=None):
     _, panel, ink, muted, accent, soft = DARK if dark else LIGHT
+    font = _list_font_factory(font, font_path, list(names) + [
+        "语音列表 共 个关键词 · 0123456789/页 上一页 下一页 已经是最后一页 /语音帮助",
+        mode_hint(mode),
+    ])
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    name_font = font(43, True)
-    margin, gutter, inset = 30, 15, 20
+    name_font = font(43, False)
+    margin, gutter, inset = 30, 22, 25
     cell_w = (LIST_WIDTH - 2 * margin - (LIST_COLUMNS - 1) * gutter) // LIST_COLUMNS
     rows = []
     for i in range(0, len(names), LIST_COLUMNS):
         cells = [_wrap(measure, name, name_font, cell_w - 2 * inset - 4)
                  for name in names[i:i + LIST_COLUMNS]]
-        rows.append((cells, max(72, 18 + max(map(len, cells)) * 53)))
+        rows.append((cells, max(85, 30 + max(map(len, cells)) * 55)))
 
-    header_h, footer_h, row_gap = 104, 120, 13
+    header_h, footer_h, row_gap = 114, 134, 19
     content_h = sum(h for _, h in rows) + max(0, len(rows) - 1) * row_gap
     height = max(340, header_h + content_h + footer_h + 18)
     image = _list_canvas(height, dark, art)
@@ -272,13 +317,13 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None):
     for cells, h in rows:
         for col, lines in enumerate(cells):
             x = margin + col * (cell_w + gutter)
-            _glass(image, (x, y, x + cell_w, y + h), dark, illustrated)
+            _list_tile(image, (x, y, x + cell_w, y + h), dark, illustrated)
             draw = ImageDraw.Draw(image)
-            ty = y + (h - len(lines) * 53) // 2
+            ty = y + (h - len(lines) * 55) // 2
             for line in lines:
-                _centered_text(draw, x + inset, ty, 53, line, name_font, ink,
-                               panel, stroke=2 if illustrated else 0)
-                ty += 53
+                _centered_text(draw, x + inset, ty, 55, line, name_font, ink,
+                               panel, stroke=0)
+                ty += 55
         y += h + row_gap
 
     footer_y = height - footer_h
