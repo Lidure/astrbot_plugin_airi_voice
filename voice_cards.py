@@ -145,9 +145,17 @@ def _png(image):
     return buf.getvalue()
 
 
-def render_help(font, mode, admin, example, dark=False, art=None):
+def render_help(font, mode, admin, example, dark=False, art=None, font_path=None):
     _, panel, ink, muted, accent, soft = DARK if dark else LIGHT
     groups = help_groups(mode, admin, example)
+    texts = ["AIRI / VOICE 语音使用指南 第一次使用？照着例子发送即可 Airi音频 · 旧版 voice.* 命令仍可使用", mode_hint(mode)]
+    for heading, rows in groups:
+        texts.append(heading)
+        for cmd, detail in rows:
+            texts.extend((cmd, detail))
+    selected = _list_font_factory(font, font_path, texts)
+    if selected is not font:
+        font = lambda size, bold=False: selected(round(size * 1.08), bold)
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     cmd_font, detail_font = font(36, True), font(30)
     prepared = []

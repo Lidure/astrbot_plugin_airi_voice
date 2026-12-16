@@ -76,7 +76,7 @@ https://vocalremover.org/zh/cutter
 *   自动统计总数与页码，清晰易读。
 图片列表每页 60 个关键词（三列布局，增加行列间距与卡片留白），顶部仅保留简短信息栏，保留清晰插画背景和半透明卡片，长关键词完整换行。列表正文采用常规字重，亮暗卡片均使用柔和描边。
 
-可选萌系字体：将官方 [荆南麦圆体](https://github.com/maoken-fonts/KNMaiyuan) 的 `KNMaiyuan-Regular.ttf`（SIL OFL 1.1）安装到插件数据目录 `fonts/KNMaiyuan-Regular.ttf`（通常为 `data/plugin_data/astrbot_plugin_airi_voice/fonts/`，并保留字体许可文件）。语音列表会自动加载；未安装、加载失败或当前页含缺字时自动回退至原有字体。不会联网下载字体，也不会修改系统字体或帮助图。列表图优先高质量编码，并限制在 3 MB（3,000,000 字节）以内；无法满足时回退文字。
+可选萌系字体：将官方 [荆南麦圆体](https://github.com/maoken-fonts/KNMaiyuan) 的 `KNMaiyuan-Regular.ttf`（SIL OFL 1.1）安装到插件数据目录 `fonts/KNMaiyuan-Regular.ttf`（通常为 `data/plugin_data/astrbot_plugin_airi_voice/fonts/`，并保留字体许可文件）。语音列表与帮助会自动加载；未安装、加载失败或当前页含缺字时自动回退至原有字体。不会联网下载字体，也不会修改系统字体。列表图优先高质量编码，并限制在 3 MB（3,000,000 字节）以内；无法满足时回退文字。
 
 ### 3. 触发模式切换
 在插件配置页面可调整触发逻辑，避免日常聊天误触：
@@ -293,3 +293,7 @@ v2.9.9 修复 WebUI 上传音频时出现 `Request failed with status code 404` 
 📜 遵循 MIT 协议开源
 
 </div>
+
+### Airi 公共图片字体
+
+语音列表与帮助优先读取插件数据目录同级的 `airi_shared/fonts/KNMaiyuan-Regular.ttf`（荆南麦圆体，SIL OFL 1.1）。未安装共享字体时仍支持原有插件专用字体；加载失败或缺字时回退系统原字体。
