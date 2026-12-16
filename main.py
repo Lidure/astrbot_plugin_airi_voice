@@ -613,7 +613,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
     "airi_voice",
     "lidure",
     "输入关键词发送对应语音",
-    "2.13.1",
+    "2.13.2",
     "https://github.com/Lidure/astrbot_plugin_airi_voice",
 )
 class AiriVoice(Star):
@@ -845,6 +845,10 @@ class AiriVoice(Star):
         self.last_extra_voice_pool = self._configured_extra_voice_pool()
 
     # === 图像渲染辅助函数 ===
+    def _airi_image_font_path(self):
+        shared = self.data_dir.parent / "airi_shared" / "fonts" / "KNMaiyuan-Regular.ttf"
+        return shared if shared.is_file() else self.data_dir / "fonts" / "KNMaiyuan-Regular.ttf"
+
     def _load_image_font(self, size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
         candidates = [
             "C:/Windows/Fonts/msyhbd.ttc" if bold else "C:/Windows/Fonts/msyh.ttc",
@@ -928,7 +932,7 @@ class AiriVoice(Star):
                 dark, art = await asyncio.to_thread(self._card_background)
                 png = await asyncio.to_thread(render_list, self._load_image_font, names,
                                               page, len(keys), pages, self.trigger_mode, dark, art,
-                                              self.data_dir / "fonts" / "KNMaiyuan-Regular.ttf")
+                                              self._airi_image_font_path())
                 yield event.chain_result([AstrImage.fromBytes(png)])
                 return
             except Exception as exc:
@@ -952,7 +956,8 @@ class AiriVoice(Star):
         try:
             dark, art = await asyncio.to_thread(self._card_background)
             png = await asyncio.to_thread(render_help, self._load_image_font,
-                                          self.trigger_mode, admin, example, dark, art)
+                                          self.trigger_mode, admin, example, dark, art,
+                                          self._airi_image_font_path())
             yield event.chain_result([AstrImage.fromBytes(png)])
             return
         except Exception as exc:
