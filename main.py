@@ -613,7 +613,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
     "airi_voice",
     "lidure",
     "输入关键词发送对应语音",
-    "2.12.2",
+    "2.13.1",
     "https://github.com/Lidure/astrbot_plugin_airi_voice",
 )
 class AiriVoice(Star):
@@ -927,7 +927,8 @@ class AiriVoice(Star):
             try:
                 dark, art = await asyncio.to_thread(self._card_background)
                 png = await asyncio.to_thread(render_list, self._load_image_font, names,
-                                              page, len(keys), pages, self.trigger_mode, dark, art)
+                                              page, len(keys), pages, self.trigger_mode, dark, art,
+                                              self.config.get("voice_list_layout", "comfortable"))
                 yield event.chain_result([AstrImage.fromBytes(png)])
                 return
             except Exception as exc:

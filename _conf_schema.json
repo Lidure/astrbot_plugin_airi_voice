@@ -61,7 +61,7 @@
     "description": "语音列表是否以图片形式显示",
     "type": "bool",
     "default": true,
-    "hint": "开启后，/语音列表（兼容 /voice.list）以图片展示，每页 60 个关键词（三列紧凑布局）。"
+    "hint": "开启后，/语音列表（兼容 /voice.list）以图片展示，每页 60 个关键词，默认舒适两列布局。"
   },
   "extra_voice_pool": {
     "description": "额外语音文件池（网页上传）",
@@ -106,6 +106,13 @@
     "type": "int",
     "default": 2,
     "hint": "限制一次 LLM 工具调用链路中最多发送的语音条数（防刷屏/限速）。设为 0 表示不限制。"
+  },
+  "voice_list_layout": {
+    "description": "语音列表图片排版",
+    "type": "string",
+    "default": "comfortable",
+    "options": ["comfortable", "compact", "auto"],
+    "hint": "comfortable：舒适两列（默认）；compact：紧凑三列；auto：根据当前页实际文字宽度选择。背景配置不变。"
   },
   "voice_card_background": {
     "description": "语音卡片背景来源",
