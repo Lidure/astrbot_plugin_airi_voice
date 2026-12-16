@@ -928,7 +928,7 @@ class AiriVoice(Star):
                 dark, art = await asyncio.to_thread(self._card_background)
                 png = await asyncio.to_thread(render_list, self._load_image_font, names,
                                               page, len(keys), pages, self.trigger_mode, dark, art,
-                                              self.config.get("voice_list_layout", "comfortable"))
+                                              self.config.get("voice_list_layout", "spacious"))
                 yield event.chain_result([AstrImage.fromBytes(png)])
                 return
             except Exception as exc:
