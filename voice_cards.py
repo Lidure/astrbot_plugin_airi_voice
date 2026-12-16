@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import random
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageOps, ImageChops, ImageFilter
 
 WIDTH = 1080
 PAGE_SIZE = 60
@@ -329,6 +329,52 @@ def _list_art_extra(height, art, rows):
                       LIST_MAX_HEIGHT - height))
 
 
+def _list_bubble_material(width, height, dark, illustrated):
+    """Small reusable RGBA tile: soft gradient, a visible rim and local shadow."""
+    radius = min(40, height // 3)
+    pad = 12
+    mask = Image.new("L", (width, height))
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, width - 1, height - 1), radius=radius, fill=255)
+    inner = Image.new("L", mask.size)
+    ImageDraw.Draw(inner).rounded_rectangle(
+        (5, 5, width - 6, height - 6), radius=max(1, radius - 5), fill=255)
+    rim = ImageChops.subtract(mask, inner)
+    top, bottom = ("#493751", "#342941") if dark else ("#FFF8FC", "#F9E6F0")
+    rim_top, rim_bottom = ("#E9B5DE", "#A67CA8") if dark else ("#FFFFFF", "#D69CB9")
+    ramp = Image.linear_gradient("L").resize((width, height))
+    gradient = ImageOps.colorize(ramp, black=top, white=bottom)
+    edge = ImageOps.colorize(ramp, black=rim_top, white=rim_bottom)
+    alpha = (215 if dark else 200) if illustrated else 242
+    gradient.putalpha(mask.point(lambda value: value * alpha // 255))
+    edge.putalpha(rim.point(lambda value: value * 238 // 255))
+    shadow_mask = Image.new("L", (width + 2 * pad, height + 2 * pad))
+    shadow_mask.paste(mask.point(lambda value: value * (56 if dark else 42) // 255),
+                      (pad, pad + 3))
+    shadow_mask = shadow_mask.filter(ImageFilter.GaussianBlur(4))
+    tile = Image.new("RGBA", shadow_mask.size, "#17121F" if dark else "#91647D")
+    tile.putalpha(shadow_mask)
+    tile.alpha_composite(gradient, (pad, pad))
+    tile.alpha_composite(edge, (pad, pad))
+    return tile
+
+
+def _draw_list_bubble(image, box, dark, illustrated, cache=None):
+    x, y, right, bottom = box
+    key = (right - x + 1, bottom - y + 1, dark, illustrated)
+    material = cache.get(key) if cache is not None else None
+    if material is None:
+        material = _list_bubble_material(*key)
+        if cache is not None and len(cache) < 8:
+            cache[key] = material
+    image.paste(material, (x - 12, y - 12), material)
+    # A restrained accent dash, with enough clearance above the text.
+    if bottom - y >= 136:
+        accent = "#EAB0D9" if dark else "#CA719F"
+        ImageDraw.Draw(image).rounded_rectangle(
+            (x + 34, y + 12, x + 90, y + 17), radius=3, fill=accent)
+
+
 def render_list(font, names, page, total, pages, mode, dark=False, art=None,
                 layout="spacious"):
     _, panel, ink, muted, accent, soft = DARK if dark else LIGHT
@@ -371,9 +417,8 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None,
         hint += "  ·  /抽语音"
     _centered_text(draw, margin + 62, 143, 62, hint, font(50), ink, panel)
 
-    # Independent filled tiles: no column backing, outlines or divider lines.
-    # A genuine transparent gutter lets the original artwork show between tiles.
-    alpha = max(_list_opacity(dark), 174 if dark else 168) if illustrated else 234
+    # Individual outlined glass bubbles, with the original art visible in the gutters.
+    bubble_cache = {}
     gap = 14 if layout == "compact" else 28
     for col, group in enumerate(groups):
         x = margin + col * (cell_w + gutter)
@@ -381,10 +426,8 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None,
         for lines, h in group:
             top = y + gap // 2
             bottom = y + h - (gap - gap // 2)
-            radius = min(42, (bottom - top) // 4)
-            ImageDraw.Draw(image, "RGBA").rounded_rectangle(
-                (x, top, x + cell_w, bottom), radius=radius,
-                fill=(*_rgb(panel), alpha))
+            _draw_list_bubble(image, (x, top, x + cell_w, bottom),
+                              dark, illustrated, bubble_cache)
             draw = ImageDraw.Draw(image)
             ty = y + (h - len(lines) * line_h) // 2
             for line in lines:
