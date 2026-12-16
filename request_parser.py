@@ -128,7 +128,7 @@ def parse_request(
 
 
 # Anchor the whole message: do not treat conversational substrings as commands.
-COMPACT_LIST_PATTERN = r"^/?(?:语音列表|音频列表|voice\.list)([0-9]+)$"
+COMPACT_LIST_PATTERN = r"^/?(?:语音列表|音频列表|voice\.list)([0-9]+|[aA][lL][lL])$"
 _compact_list_re = re.compile(COMPACT_LIST_PATTERN)
 
 

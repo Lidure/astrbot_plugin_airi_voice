@@ -18,7 +18,7 @@ from pydantic.dataclasses import dataclass
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter, MessageChain
-from astrbot.api.message_components import Record, Reply, Image as AstrImage
+from astrbot.api.message_components import Record, Reply, Plain, Image as AstrImage
 from astrbot.api.star import Context, Star, StarTools, register
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
@@ -613,7 +613,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
     "airi_voice",
     "lidure",
     "输入关键词发送对应语音",
-    "2.13.3",
+    "2.13.4",
     "https://github.com/Lidure/astrbot_plugin_airi_voice",
 )
 class AiriVoice(Star):
@@ -916,7 +916,7 @@ class AiriVoice(Star):
 
     @filter.regex(COMPACT_LIST_PATTERN)
     async def list_voices_compact(self, event: AstrMessageEvent):
-        """Accept /语音列表2 without bypassing the normal wake-prefix rules."""
+        """Accept compact numeric or all-page commands with normal wake rules."""
         if not getattr(event, "is_at_or_wake_command", False):
             return
         # A double slash is not a valid single-prefix command.
@@ -941,27 +941,42 @@ class AiriVoice(Star):
         if not keys:
             yield event.plain_result("现在还没有语音哦～ 请管理员上传音频。")
             return
+        size = IMAGE_PAGE_SIZE if self.list_as_image else PAGE_SIZE
+        pages = max(1, (len(keys) + size - 1) // size)
+        if page_text.casefold() == "all":
+            if pages == 1:
+                yield self._voice_page_result(event, await self._voice_list_page(keys, 1, size, pages))
+            else:
+                await self._send_all_voice_pages(event, keys, size, pages)
+            return
         try:
             page = int(page_text)
             if page < 1:
                 raise ValueError
         except (ValueError, OverflowError):
-            yield event.plain_result("请输入正确页码，例如：/语音列表 2 或 /语音列表2")
+            yield event.plain_result("请输入正确页码，例如：/语音列表 2、/语音列表2 或 /语音列表all")
             return
-        size = IMAGE_PAGE_SIZE if self.list_as_image else PAGE_SIZE
-        pages = max(1, (len(keys) + size - 1) // size)
         if page > pages:
             yield event.plain_result(f"只有 {pages} 页哦～ 试试 /语音列表 {pages}")
             return
+        yield self._voice_page_result(event, await self._voice_list_page(keys, page, size, pages))
+
+    @staticmethod
+    def _voice_page_result(event, content):
+        if len(content) == 1 and isinstance(content[0], Plain):
+            return event.plain_result(content[0].text)
+        return event.chain_result(content)
+
+    async def _voice_list_page(self, keys, page, size, pages, background_state=None):
+        """Render exactly one page, with the original text fallback."""
         names = keys[(page - 1) * size:page * size]
         if self.list_as_image:
             try:
-                dark, art = await asyncio.to_thread(self._card_background)
+                dark, art = background_state if background_state is not None else await asyncio.to_thread(self._card_background)
                 png = await asyncio.to_thread(render_list, self._load_image_font, names,
                                               page, len(keys), pages, self.trigger_mode, dark, art,
                                               self._airi_image_font_path())
-                yield event.chain_result([AstrImage.fromBytes(png)])
-                return
+                return [AstrImage.fromBytes(png)]
             except Exception as exc:
                 logger.warning(f"[AiriVoice] 列表图片生成失败，使用文字：{exc}")
         nav = []
@@ -969,11 +984,62 @@ class AiriVoice(Star):
             nav.append(f"上一页：/语音列表 {page - 1}")
         if page < pages:
             nav.append(f"下一页：/语音列表 {page + 1}")
-        yield event.plain_result(
+        return [Plain(
             f"语音列表 · {page}/{pages} 页 · 共 {len(keys)} 个关键词\n"
             + mode_hint(self.trigger_mode) + "\n\n"
             + "\n".join(names) + "\n\n" + "\n".join(nav + ["帮助：/语音帮助"])
-        )
+        )]
+
+    async def _send_all_voice_pages(self, event, keys, size, pages):
+        """Use native OneBot forwarding; otherwise send pages individually.
+
+        Limit each forward to ten pages so large catalogs do not accumulate
+        unbounded image payloads in memory. Never repeat successful batches.
+        """
+        mode = self.config.get("voice_list_all_send_mode", "forward")
+        forward = mode != "separate" and event.get_platform_name() == "aiocqhttp"
+        if forward:
+            try:
+                from astrbot.api.message_components import Node, Nodes
+            except ImportError:
+                forward = False
+        background_state = None
+        if self.list_as_image:
+            try:
+                background_state = await asyncio.to_thread(self._card_background)
+            except Exception as exc:
+                logger.warning(f"[AiriVoice] 全部列表背景加载失败：{exc}")
+                background_state = (False, None)
+
+        async def send_page(content):
+            await event.send(self._voice_page_result(event, content))
+
+        page = 1
+        while page <= pages:
+            if not forward:
+                content = await self._voice_list_page(keys, page, size, pages, background_state)
+                await send_page(content)
+                page += 1
+                continue
+            batch = []
+            end = min(page + 9, pages)
+            for number in range(page, end + 1):
+                content = await self._voice_list_page(keys, number, size, pages, background_state)
+                batch.append(content)
+            try:
+                bot_id = str(event.get_self_id() or "0")
+                nodes = [
+                    Node(uin=bot_id, name="Airi 语音列表",
+                         content=[Plain(f"语音列表 · {number}/{pages} 页")] + content)
+                    for number, content in zip(range(page, end + 1), batch)
+                ]
+                await send_page([Nodes(nodes)])
+            except Exception as exc:
+                logger.warning(f"[AiriVoice] 合并转发失败，回退逐页发送：{exc}")
+                forward = False
+                for content in batch:
+                    await send_page(content)
+            page = end + 1
 
     @filter.command("语音帮助", alias={"voice.help", "音频帮助"})
     async def help(self, event: AstrMessageEvent):
@@ -1315,7 +1381,7 @@ class AiriVoice(Star):
     @filter.on_decorating_result()
     async def on_bot_reply_auto_voice(self, event: AstrMessageEvent):
         """在 bot 回复文本中命中语音关键词时自动追加语音。"""
-        if not self.auto_reply_voice_enabled:
+        if not self.auto_reply_voice_enabled or getattr(event, "_airi_voice_list_dispatched", False):
             return
         if self.trigger_mode == "llm" and not self.config.get("auto_reply_voice_in_llm", False):
             return
