@@ -293,7 +293,7 @@ def _list_groups(font, names, columns, layout="spacious"):
     nf = font(size)
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     line_h = size + 22
-    row_h = 118 if layout == "compact" else 166
+    row_h = 132 if layout == "compact" else 166
     # Contiguous columns preserve the existing sorted order when read vertically.
     count = (len(names) + columns - 1) // columns
     if not count:
@@ -306,7 +306,7 @@ def _list_groups(font, names, columns, layout="spacious"):
             if len(name) > 2048:
                 raise ValueError("voice keyword too long for image")
             lines = _wrap(measure, name, nf, cell_w - 2 * inset - 4)
-            group.append((lines, max(row_h, len(lines) * line_h + (28 if layout == "compact" else 50))))
+            group.append((lines, max(row_h, len(lines) * line_h + (38 if layout == "compact" else 60))))
         groups.append(group)
     if layout != "compact":
         # Align shared row baselines without changing vertical reading order.
@@ -371,26 +371,25 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None,
         hint += "  ·  /抽语音"
     _centered_text(draw, margin + 62, 143, 62, hint, font(50), ink, panel)
 
-    # One glass surface per column, not one box per keyword.
-    # Keep the original art sharp and only tint the reading areas.
-    alpha = _list_opacity(dark) if illustrated else 234
+    # Independent filled tiles: no column backing, outlines or divider lines.
+    # A genuine transparent gutter lets the original artwork show between tiles.
+    alpha = max(_list_opacity(dark), 174 if dark else 168) if illustrated else 234
+    gap = 14 if layout == "compact" else 28
     for col, group in enumerate(groups):
         x = margin + col * (cell_w + gutter)
-        y = header_h
-        end = y + content_h
-        ImageDraw.Draw(image, "RGBA").rounded_rectangle(
-            (x, y, x + cell_w, end), radius=30, fill=(*_rgb(panel), alpha))
-        y += column_pad
-        for i, (lines, h) in enumerate(group):
+        y = header_h + column_pad
+        for lines, h in group:
+            top = y + gap // 2
+            bottom = y + h - (gap - gap // 2)
+            radius = min(42, (bottom - top) // 4)
+            ImageDraw.Draw(image, "RGBA").rounded_rectangle(
+                (x, top, x + cell_w, bottom), radius=radius,
+                fill=(*_rgb(panel), alpha))
             draw = ImageDraw.Draw(image)
             ty = y + (h - len(lines) * line_h) // 2
             for line in lines:
                 _centered_text(draw, x + inset, ty, line_h, line, name_font, ink, panel)
                 ty += line_h
-            if i + 1 < len(group):
-                ImageDraw.Draw(image, "RGBA").line(
-                    (x + inset, y + h, x + cell_w - inset, y + h),
-                    fill=(*_rgb(ink), 38), width=2)
             y += h
 
     footer_y = header_h + content_h + 34
