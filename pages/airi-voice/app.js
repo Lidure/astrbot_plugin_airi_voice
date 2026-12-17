@@ -300,6 +300,21 @@
       const primaryName = document.createElement("strong");
       primaryName.textContent = item.name || "未命名语音";
       primary.append(primaryName);
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "alias-chip-remove";
+      edit.textContent = "编辑";
+      edit.title = "修改主关键词";
+      edit.dataset.mutation = "";
+      edit.disabled = state.loading;
+      edit.addEventListener("click", () => {
+        const value = window.prompt("修改主关键词", item.name);
+        if (value === null || value.trim() === item.name) return;
+        if (!value.trim()) { showError(new Error("主关键词不能为空。")); return; }
+        const keepOld = window.confirm("是否保留旧主关键词作为额外触发关键词？");
+        renamePrimary(item, value.trim(), keepOld);
+      });
+      primary.append(edit);
       if (!item.available) {
         const unavailable = document.createElement("span");
         unavailable.className = "keyword-unavailable";
@@ -430,6 +445,23 @@
       showError(error);
       showUploadFeedback(`❌ 上传失败：${messageFrom(error, "操作未完成，请稍后重试。")}`, "error");
       elements.status.textContent = "上传未完成。";
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function renamePrimary(item, keyword, keepOld) {
+    setLoading(true, "正在修改主关键词…");
+    showError(null);
+    try {
+      const response = await bridge().apiPost("keywords/primary", {
+        voice_id: item.id, keyword, keep_old: keepOld
+      });
+      await readResponse(response);
+      await loadKeywords();
+      elements.status.textContent = `主关键词已修改为“${keyword}”。`;
+    } catch (error) {
+      showError(error);
     } finally {
       setLoading(false);
     }
