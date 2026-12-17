@@ -1157,7 +1157,6 @@ class AiriVoice(Star):
             kw = request.keyword or ""
             candidates = [name for name in self.primary_voice_map.keys() if kw in name]
             if not candidates:
-                yield event.plain_result(f"未找到包含「{kw}」的语音")
                 return
             name = random.choice(candidates)
             matched_path = self.voice_map.get(name)
@@ -1227,7 +1226,6 @@ class AiriVoice(Star):
             return
         candidates = [name for name in self.primary_voice_map if match.group(1).strip() in name]
         if not candidates:
-            yield event.plain_result(f"未找到包含「{match.group(1).strip()}」的语音")
             return
         matched_path = self.primary_voice_map[random.choice(candidates)]
         yield event.chain_result([await self._record_for_voice(matched_path)])
