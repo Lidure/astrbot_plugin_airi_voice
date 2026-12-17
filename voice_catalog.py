@@ -50,6 +50,7 @@ class VoiceCatalog:
         self.case_insensitive_keywords = self._resolve_case_sensitivity(case_insensitive_keywords)
         self._entries: dict[str, VoiceEntry] = {}
         self._aliases: dict[str, list[str]] = {}
+        self._primary_names: dict[str, str] = {}
         self._voice_map: dict[str, str] = {}
         self._trigger_map: dict[str, str] = {}
         self.refresh()
@@ -107,6 +108,8 @@ class VoiceCatalog:
                 entries.setdefault(entry.id, entry)
 
         stored_aliases = self._load_alias_store()
+        entries = {entry_id: replace(entry, name=self._primary_names.get(entry_id, entry.name))
+                   for entry_id, entry in entries.items()}
         pruned = {entry_id: aliases for entry_id, aliases in stored_aliases.items() if entry_id in entries}
 
         effective_keywords: dict[str, VoiceEntry] = {}
@@ -159,6 +162,32 @@ class VoiceCatalog:
 
     def aliases_for(self, entry_id: str) -> list[str]:
         return list(self.resolve_entry(entry_id).aliases)
+
+    def rename_primary(self, entry_id: str, keyword: str, keep_old: bool = True) -> VoiceEntry:
+        entry = self.resolve_entry(entry_id)
+        value = self.validate_keyword(keyword)
+        key = self._keyword_key(value)
+        for other in self._entries.values():
+            if other.id == entry.id:
+                continue
+            for name in (other.name, *other.aliases):
+                if self._keyword_key(name) == key:
+                    raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(value, name))
+        aliases = [alias for alias in entry.aliases if self._keyword_key(alias) != key]
+        if keep_old and self._keyword_key(entry.name) != key:
+            aliases.append(entry.name)
+        old_names = self._primary_names.copy()
+        old_aliases = self._aliases.copy()
+        self._primary_names[entry.id] = value
+        self._aliases[entry.id] = aliases
+        try:
+            self._write_alias_store()
+        except Exception:
+            self._primary_names = old_names
+            self._aliases = old_aliases
+            raise
+        self.refresh()
+        return self.resolve_entry(entry.id)
 
     def add_alias(self, entry_id: str, alias: str) -> VoiceEntry:
         entry = self.resolve_entry(entry_id)
@@ -232,8 +261,9 @@ class VoiceCatalog:
         if not entry.available:
             raise CatalogError("not_found", "voice entry does not exist")
         entry.path.unlink()
-        if self._aliases.pop(entry.id, None) is not None:
-            self._write_alias_store()
+        self._aliases.pop(entry.id, None)
+        self._primary_names.pop(entry.id, None)
+        self._write_alias_store()
         self.refresh()
 
     def resolve_entry(self, entry_id: str) -> VoiceEntry:
@@ -269,11 +299,14 @@ class VoiceCatalog:
                     raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(name, alias))
         path = self.roots[source] / f"{name}{extension}"
         path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            raise CatalogError("duplicate_keyword", "同名音频文件已存在，请使用其他关键词。")
         path.write_bytes(data)
         self.refresh()
         return self.resolve_entry(self._entry_id(source, path.relative_to(self.roots[source])))
 
     def _load_alias_store(self) -> dict[str, list[str]]:
+        self._primary_names = {}
         if not self.alias_store_path.is_file():
             return {}
         try:
@@ -284,6 +317,9 @@ class VoiceCatalog:
             raise CatalogError("invalid_alias_store", "keyword alias store is invalid")
         result: dict[str, list[str]] = {}
         for entry_id, aliases in payload.items():
+            if isinstance(aliases, dict):
+                self._primary_names[entry_id] = self.validate_keyword(aliases.get("primary", ""))
+                aliases = aliases.get("aliases", [])
             if not isinstance(entry_id, str) or not isinstance(aliases, list):
                 raise CatalogError("invalid_alias_store", "keyword alias store is invalid")
             if any(not isinstance(alias, str) for alias in aliases):
@@ -295,6 +331,8 @@ class VoiceCatalog:
     def _write_alias_store(self) -> None:
         self.data_root.mkdir(parents=True, exist_ok=True)
         payload = {entry_id: list(aliases) for entry_id, aliases in sorted(self._aliases.items()) if aliases}
+        for entry_id, name in self._primary_names.items():
+            payload[entry_id] = {"primary": name, "aliases": self._aliases.get(entry_id, [])}
         temporary = self.alias_store_path.with_suffix(self.alias_store_path.suffix + ".tmp")
         temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temporary.replace(self.alias_store_path)

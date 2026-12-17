@@ -1082,6 +1082,14 @@ class AiriVoice(Star):
             logger.warning(f"[AiriVoice] 点播失败：{exc}")
             yield event.plain_result("这条语音暂时无法发送，请稍后再试。")
 
+    def _random_voice_paths(self, keyword: str) -> list[str]:
+        insensitive = bool(self.config.get("case_insensitive_keyword_match", False))
+        needle = keyword.casefold() if insensitive else keyword
+        return list(dict.fromkeys(
+            path for name, path in self.voice_map.items()
+            if needle in (name.casefold() if insensitive else name)
+        ))
+
     @filter.command("抽语音", alias={"voice.random"})
     async def voice_random_command(self, event: AstrMessageEvent):
         """随机抽取一条语音，可按名称筛选。"""
@@ -1092,12 +1100,12 @@ class AiriVoice(Star):
             return
         parts = (event.message_str or "").strip().split(maxsplit=1)
         keyword = parts[1].strip() if len(parts) > 1 else ""
-        candidates = [name for name in self.primary_voice_map if keyword in name]
+        candidates = self._random_voice_paths(keyword)
         if not candidates:
             yield event.plain_result("没有找到匹配的语音～ 发送 /语音列表 查看。")
             return
         try:
-            yield event.chain_result([await self._record_for_voice(self.primary_voice_map[random.choice(candidates)])])
+            yield event.chain_result([await self._record_for_voice(random.choice(candidates))])
         except Exception as exc:
             logger.warning(f"[AiriVoice] 抽取语音失败：{exc}")
             yield event.plain_result("语音暂时无法发送，请稍后再试。")
@@ -1155,12 +1163,11 @@ class AiriVoice(Star):
                 return
 
             kw = request.keyword or ""
-            candidates = [name for name in self.primary_voice_map.keys() if kw in name]
+            candidates = self._random_voice_paths(kw)
             if not candidates:
-                yield event.plain_result(f"未找到包含「{kw}」的语音")
                 return
-            name = random.choice(candidates)
-            matched_path = self.voice_map.get(name)
+            matched_path = random.choice(candidates)
+            name = kw
             if matched_path:
                 try:
                     yield event.chain_result([await self._record_for_voice(matched_path)])
@@ -1225,11 +1232,10 @@ class AiriVoice(Star):
         match = re.match(r"^随机\s*(.+)$", text)
         if not match:
             return
-        candidates = [name for name in self.primary_voice_map if match.group(1).strip() in name]
+        candidates = self._random_voice_paths(match.group(1).strip())
         if not candidates:
-            yield event.plain_result(f"未找到包含「{match.group(1).strip()}」的语音")
             return
-        matched_path = self.primary_voice_map[random.choice(candidates)]
+        matched_path = random.choice(candidates)
         yield event.chain_result([await self._record_for_voice(matched_path)])
 
     @filter.event_message_type(filter.EventMessageType.ALL)
