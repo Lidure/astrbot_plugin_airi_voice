@@ -226,6 +226,23 @@ class VoiceManagementRoutes:
             LOGGER.exception("[AiriVoice] voice upload WebUI request failed")
             return self._error("internal_error", "unable to upload voice", 500)
 
+    async def rename_primary(self) -> Any:
+        if not self._is_admin():
+            return self._forbidden()
+        try:
+            payload = await self._request_json_payload()
+            entry = self.plugin.catalog.rename_primary(
+                payload.get("voice_id", ""), payload.get("keyword", ""),
+                payload.get("keep_old", True) is True,
+            )
+            self.plugin.refresh_voice_catalog()
+            return self._json({"item": self._keyword_entry_json(entry)})
+        except CatalogError as error:
+            return self._catalog_error(error)
+        except Exception:
+            LOGGER.exception("[AiriVoice] primary keyword rename failed")
+            return self._error("internal_error", "unable to rename primary keyword", 500)
+
     async def add_alias(self) -> Any:
         if not self._is_admin():
             return self._forbidden()
@@ -381,6 +398,7 @@ def register_web_features(context: Any, plugin: Any) -> RegistrationResult:
         for route, handler, methods, description in (
             (f"/{PLUGIN_NAME}/voices", routes.list_voices, ["GET"], "List voices"),
             (f"/{PLUGIN_NAME}/keywords", routes.list_keywords, ["GET"], "List voice keywords"),
+            (f"/{PLUGIN_NAME}/keywords/primary", routes.rename_primary, ["POST"], "Rename primary keyword"),
             (f"/{PLUGIN_NAME}/keywords/aliases/add", routes.add_alias, ["POST"], "Add voice keyword alias"),
             (f"/{PLUGIN_NAME}/keywords/aliases/remove", routes.remove_alias, ["POST"], "Remove voice keyword alias"),
             (f"/{PLUGIN_NAME}/voices/<voice_id>/audio", routes.get_audio, ["GET"], "Get voice audio"),
