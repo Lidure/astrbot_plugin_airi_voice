@@ -423,25 +423,52 @@
       const seconds = document.getElementById("audio-cooldown-seconds");
       const save = document.getElementById("audio-cooldown-save");
       if (cooldown && seconds && save) {
-        cooldown.checked = payload.audio_cooldown_enabled !== false;
-        seconds.value = payload.audio_cooldown_seconds ?? 60;
-        cooldown.disabled = seconds.disabled = save.disabled = payload.can_edit !== true;
+        const fields = document.getElementById("cooldown-fields");
+        const feedback = document.getElementById("cooldown-feedback");
+        const presets = [...document.querySelectorAll("[data-cooldown-preset]")];
+        const editable = payload.can_edit === true;
+        let savedEnabled = payload.audio_cooldown_enabled !== false;
+        let savedSeconds = payload.audio_cooldown_seconds ?? 60;
+        let saving = false;
+        cooldown.checked = savedEnabled;
+        seconds.value = savedSeconds;
+        const sync = () => {
+          fields.hidden = !cooldown.checked;
+          cooldown.disabled = !editable || saving;
+          seconds.disabled = !editable || saving || !cooldown.checked;
+          const valid = Number.isSafeInteger(seconds.valueAsNumber) && seconds.valueAsNumber >= 0;
+          save.disabled = !editable || saving || !valid ||
+            (cooldown.checked === savedEnabled && seconds.valueAsNumber === savedSeconds);
+          presets.forEach(button => {
+            button.disabled = seconds.disabled;
+            button.setAttribute("aria-pressed", String(Number(button.dataset.cooldownPreset) === seconds.valueAsNumber));
+          });
+        };
+        cooldown.onchange = sync;
+        seconds.oninput = sync;
+        presets.forEach(button => {
+          button.onclick = () => { seconds.value = button.dataset.cooldownPreset; sync(); };
+        });
+        feedback.textContent = editable ? "" : "仅管理员可修改";
         save.onclick = async () => {
           const value = seconds.valueAsNumber;
-          if (!Number.isSafeInteger(value) || value < 0) {
-            elements.status.textContent = "请输入非负整数秒数。";
-            return;
-          }
-          cooldown.disabled = seconds.disabled = save.disabled = true;
+          if (!editable || saving || !Number.isSafeInteger(value) || value < 0) return;
+          saving = true;
+          feedback.textContent = "正在保存…";
+          sync();
           try {
             await readResponse(await bridge().apiPost("keywords/cooldown", {enabled: cooldown.checked, seconds: value}));
-            elements.status.textContent = "冷却配置已保存。";
+            savedEnabled = cooldown.checked;
+            savedSeconds = value;
+            feedback.textContent = "设置已保存";
           } catch (error) {
-            elements.status.textContent = String(error.message || error);
+            feedback.textContent = String(error.message || error);
           } finally {
-            cooldown.disabled = seconds.disabled = save.disabled = false;
+            saving = false;
+            sync();
           }
         };
+        sync();
       }
       const toggle = document.getElementById("shared-aliases-toggle");
       if (toggle) {
