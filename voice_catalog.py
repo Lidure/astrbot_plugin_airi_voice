@@ -159,7 +159,7 @@ class VoiceCatalog:
                 continue
             for alias in entry.aliases:
                 key = self._keyword_key(alias)
-                if key in primary_keys:
+                if key in primary_keys and not self.allow_shared_aliases:
                     continue
                 name = canonical.setdefault(key, alias)
                 paths = candidates.setdefault(name, [])
@@ -216,7 +216,7 @@ class VoiceCatalog:
         if any(self._keyword_key(a) == folded for a in entry.aliases):
             return entry
         for existing in self._entries.values():
-            if self._keyword_key(existing.name) == folded:
+            if self._keyword_key(existing.name) == folded and (existing.id == entry.id or not self.allow_shared_aliases):
                 raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(value, existing.name))
             for existing_alias in existing.aliases:
                 if self._keyword_key(existing_alias) == folded:
