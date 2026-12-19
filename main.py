@@ -483,7 +483,7 @@ class AiriSendRandomVoiceTool(FunctionTool[AstrAgentContext]):
 
         agent_ctx, event = _extract_send_context(context)
         if agent_ctx is None or event is None:
-            return _tool_err("missing_context", f"无法获取当前会话上下文，未能发送语音「{name}」。", {"name": name})
+            return _tool_err("missing_context", "无法获取当前会话上下文，未能发送随机语音。", {"keyword": keyword})
         limit, used, remaining = _llm_voice_remaining(self.plugin, event)
         if limit > 0 and remaining < 1:
             return _tool_err("quota_exceeded", "已达到本次请求语音发送上限。", {"limit": limit, "sent": used})
@@ -574,7 +574,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
 
             path = self.plugin._choose_voice_path(resolved_name, event)
             if not path:
-                results.append({"ok": False, "error": {"code": "voice_not_found", "message": f"语音「{resolved_name}」不存在。", "meta": {"name": resolved_name}}})
+                results.append({"ok": False, "error": {"code": "cooldown", "message": f"语音「{resolved_name}」暂不可用或冷却中。", "meta": {"name": resolved_name}}})
                 continue
 
             try:
