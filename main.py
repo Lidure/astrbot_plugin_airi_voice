@@ -5,6 +5,7 @@ import difflib
 import json
 import re
 import random
+import time
 import aiohttp
 import base64
 from urllib.parse import unquote
@@ -415,20 +416,20 @@ class AiriSendVoiceTool(FunctionTool[AstrAgentContext]):
                 if suggestions:
                     meta["suggestions"] = suggestions
                 return _tool_err("voice_not_found", f"语音「{name}」不存在，请先使用列出/搜索工具确认可用名称。", meta)
-        path = self.plugin._choose_voice_path(resolved_name)
-        if not path:
-            return _tool_err("voice_not_found", f"语音「{resolved_name}」不存在，请先使用列出/搜索工具确认可用名称。", {"name": resolved_name})
         agent_ctx, event = _extract_send_context(context)
         if agent_ctx is None or event is None:
             return _tool_err("missing_context", f"无法获取当前会话上下文，未能发送语音「{resolved_name}」。", {"name": resolved_name})
         limit, used, remaining = _llm_voice_remaining(self.plugin, event)
         if limit > 0 and remaining < 1:
             return _tool_err("quota_exceeded", "已达到本次请求语音发送上限。", {"limit": limit, "sent": used})
+        path = self.plugin._choose_voice_path(resolved_name, event)
+        if not path:
+            return _tool_err('cooldown', '语音冷却中，请勿重复发送。')
         try:
             await _send_message_with_retry(
                 agent_ctx,
                 event.unified_msg_origin,
-                MessageChain([await self.plugin._record_for_voice(path)]),
+                MessageChain([await self.plugin._record_for_voice(path, event)]),
             )
             logger.debug(f"[AiriVoice] LLM 工具发送语音：'{resolved_name}' → {path}")
             setattr(event, "__airi_voice_sent_by_tool__", True)
@@ -476,29 +477,25 @@ class AiriSendRandomVoiceTool(FunctionTool[AstrAgentContext]):
             return _tool_err("no_voices", "当前没有可用语音。")
 
         keyword = (kwargs.get("keyword") or "").strip()
-        if keyword:
-            candidates = [n for n in self.plugin.primary_voice_map.keys() if keyword.lower() in n.lower()]
-            if not candidates:
-                return _tool_err("not_found", f"未找到包含「{keyword}」的语音名称。", {"keyword": keyword})
-        else:
-            candidates = list(self.plugin.primary_voice_map.keys())
-
-        name = random.choice(candidates)
-        path = self.plugin.voice_map.get(name)
-        if not path:
-            return _tool_err("voice_not_found", f"语音「{name}」不存在，请先使用列出/搜索工具确认可用名称。", {"name": name})
+        candidates = self.plugin._random_voice_paths(keyword)
+        if not candidates:
+            return _tool_err("not_found", "没有匹配语音。")
 
         agent_ctx, event = _extract_send_context(context)
         if agent_ctx is None or event is None:
-            return _tool_err("missing_context", f"无法获取当前会话上下文，未能发送语音「{name}」。", {"name": name})
+            return _tool_err("missing_context", "无法获取当前会话上下文，未能发送随机语音。", {"keyword": keyword})
         limit, used, remaining = _llm_voice_remaining(self.plugin, event)
         if limit > 0 and remaining < 1:
             return _tool_err("quota_exceeded", "已达到本次请求语音发送上限。", {"limit": limit, "sent": used})
+        path = self.plugin._choose_available_path(candidates, event)
+        if not path:
+            return _tool_err('cooldown', '语音冷却中，请勿重复发送。')
+        name = Path(path).stem
         try:
             await _send_message_with_retry(
                 agent_ctx,
                 event.unified_msg_origin,
-                MessageChain([await self.plugin._record_for_voice(path)]),
+                MessageChain([await self.plugin._record_for_voice(path, event)]),
             )
             logger.debug(f"[AiriVoice] LLM 工具随机发送语音：'{name}' → {path}")
             setattr(event, "__airi_voice_sent_by_tool__", True)
@@ -575,16 +572,16 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
                     results.append(item)
                     continue
 
-            path = self.plugin._choose_voice_path(resolved_name)
+            path = self.plugin._choose_voice_path(resolved_name, event)
             if not path:
-                results.append({"ok": False, "error": {"code": "voice_not_found", "message": f"语音「{resolved_name}」不存在。", "meta": {"name": resolved_name}}})
+                results.append({"ok": False, "error": {"code": "cooldown", "message": f"语音「{resolved_name}」暂不可用或冷却中。", "meta": {"name": resolved_name}}})
                 continue
 
             try:
                 await _send_message_with_retry(
                     agent_ctx,
                     event.unified_msg_origin,
-                    MessageChain([await self.plugin._record_for_voice(path)]),
+                    MessageChain([await self.plugin._record_for_voice(path, event)]),
                 )
                 setattr(event, "__airi_voice_sent_by_tool__", True)
                 if limit > 0:
@@ -818,15 +815,23 @@ class AiriVoice(Star):
             return ()
         return tuple(item for item in pool if isinstance(item, str))
 
-    async def _record_for_voice(self, path: str):
-        prepared_path = await prepare_voice_path(
-            path,
-            self.convert_audio_to_wav,
-            self.audio_send_compat,
-        )
-        if self.convert_audio_to_wav and prepared_path != str(path):
-            logger.debug(f"[AiriVoice] 发送前已转换为 WAV：{path} -> {prepared_path}")
-        return Record.fromFileSystem(prepared_path)
+    async def _record_for_voice(self, path: str, event=None):
+        key = (event.unified_msg_origin, str(Path(path).resolve())) if event is not None else None
+        history = getattr(self, "_audio_cooldown_history", {})
+        stamp = history.get(key)
+        try:
+            prepared_path = await prepare_voice_path(
+                path,
+                self.convert_audio_to_wav,
+                self.audio_send_compat,
+            )
+            if self.convert_audio_to_wav and prepared_path != str(path):
+                logger.debug(f"[AiriVoice] 发送前已转换为 WAV：{path} -> {prepared_path}")
+            return Record.fromFileSystem(prepared_path)
+        except BaseException:
+            if stamp is not None and history.get(key) == stamp:
+                history.pop(key, None)
+            raise
 
     def _sync_catalog_state(self):
         self.catalog.allow_shared_aliases = bool(self.config.get("allow_shared_aliases", False))
@@ -1078,14 +1083,38 @@ class AiriVoice(Star):
             yield event.plain_result("没有找到这条语音～ 发送 /语音列表 看看其他语音。")
             return
         try:
-            yield event.chain_result([await self._record_for_voice(self._choose_voice_path(name))])
+            path = self._choose_voice_path(name, event)
+            if path:
+                yield event.chain_result([await self._record_for_voice(path, event)])
         except Exception as exc:
             logger.warning(f"[AiriVoice] 点播失败：{exc}")
             yield event.plain_result("这条语音暂时无法发送，请稍后再试。")
 
-    def _choose_voice_path(self, keyword: str):
-        paths = self.catalog.trigger_candidates().get(keyword, [])
-        return random.choice(paths) if paths else None
+    def _choose_voice_path(self, keyword: str, event):
+        insensitive = bool(self.config.get('case_insensitive_keyword_match', False))
+        paths = [path for name, candidates in self.catalog.trigger_candidates().items()
+                 if (name.casefold() == keyword.casefold() if insensitive else name == keyword)
+                 for path in candidates]
+        return self._choose_available_path(paths, event)
+
+    def _choose_available_path(self, paths, event):
+        paths = list(dict.fromkeys(paths))
+        seconds = max(0, int(self.config.get('audio_cooldown_seconds', 60)))
+        if not self.config.get('audio_cooldown_enabled', True) or not seconds:
+            return random.choice(paths) if paths else None
+        now = time.monotonic()
+        history = getattr(self, '_audio_cooldown_history', {})
+        self._audio_cooldown_history = history
+        for key, stamp in list(history.items()):
+            if now - stamp >= seconds:
+                del history[key]
+        origin = event.unified_msg_origin
+        available = [p for p in paths if (origin, str(Path(p).resolve())) not in history]
+        if not available:
+            return None
+        path = random.choice(available)
+        history[(origin, str(Path(path).resolve()))] = now
+        return path
 
     def _random_voice_paths(self, keyword: str) -> list[str]:
         insensitive = bool(self.config.get("case_insensitive_keyword_match", False))
@@ -1111,7 +1140,9 @@ class AiriVoice(Star):
             yield event.plain_result("没有找到匹配的语音～ 发送 /语音列表 查看。")
             return
         try:
-            yield event.chain_result([await self._record_for_voice(random.choice(candidates))])
+            path = self._choose_available_path(candidates, event)
+            if path:
+                yield event.chain_result([await self._record_for_voice(path, event)])
         except Exception as exc:
             logger.warning(f"[AiriVoice] 抽取语音失败：{exc}")
             yield event.plain_result("语音暂时无法发送，请稍后再试。")
@@ -1155,28 +1186,26 @@ class AiriVoice(Star):
                 logger.debug("[AiriVoice] 当前随机语音事件已由其他处理器发送，跳过重复发送")
                 return
             if request.kind == "random_all":
-                name = random.choice(list(self.primary_voice_map.keys()))
-                matched_path = self.primary_voice_map.get(name)
+                name = 'random'
+                matched_path = self._choose_available_path(self.primary_voice_map.values(), event)
                 if matched_path:
                     try:
-                        yield event.chain_result([await self._record_for_voice(matched_path)])
+                        yield event.chain_result([await self._record_for_voice(matched_path, event)])
                         logger.debug(f"[AiriVoice] 随机发送语音（全局）：'{name}'")
                     except Exception as e:
                         logger.error(f"[AiriVoice] 随机发送失败 '{name}': {e}")
                         yield event.plain_result("语音发送失败")
-                else:
-                    yield event.plain_result("当前没有可用语音～")
                 return
 
             kw = request.keyword or ""
             candidates = self._random_voice_paths(kw)
             if not candidates:
                 return
-            matched_path = random.choice(candidates)
+            matched_path = self._choose_available_path(candidates, event)
             name = kw
             if matched_path:
                 try:
-                    yield event.chain_result([await self._record_for_voice(matched_path)])
+                    yield event.chain_result([await self._record_for_voice(matched_path, event)])
                 except Exception as e:
                     logger.error(f"[AiriVoice] 随机发送失败 '{name}': {e}")
                     yield event.plain_result("语音发送失败")
@@ -1186,10 +1215,10 @@ class AiriVoice(Star):
         if not keyword:
             return
 
-        matched_path = self._choose_voice_path(keyword)
+        matched_path = self._choose_voice_path(keyword, event)
         if matched_path:
             try:
-                yield event.chain_result([await self._record_for_voice(matched_path)])
+                yield event.chain_result([await self._record_for_voice(matched_path, event)])
                 logger.debug(f"[AiriVoice] 发送语音：'{keyword}'")
             except FileNotFoundError as e:
                 logger.error(f"[AiriVoice] 文件不存在 '{keyword}': {e}")
@@ -1229,10 +1258,9 @@ class AiriVoice(Star):
         if not self.voice_map:
             return
         if text in {"随机", "随机语音", "随机发条语音"}:
-            name = random.choice(list(self.primary_voice_map.keys()))
-            matched_path = self.primary_voice_map.get(name)
+            matched_path = self._choose_available_path(self.primary_voice_map.values(), event)
             if matched_path:
-                yield event.chain_result([await self._record_for_voice(matched_path)])
+                yield event.chain_result([await self._record_for_voice(matched_path, event)])
             return
 
         match = re.match(r"^随机\s*(.+)$", text)
@@ -1241,8 +1269,9 @@ class AiriVoice(Star):
         candidates = self._random_voice_paths(match.group(1).strip())
         if not candidates:
             return
-        matched_path = random.choice(candidates)
-        yield event.chain_result([await self._record_for_voice(matched_path)])
+        matched_path = self._choose_available_path(candidates, event)
+        if matched_path:
+            yield event.chain_result([await self._record_for_voice(matched_path, event)])
 
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def random_prefix_listener(self, event: AstrMessageEvent):
@@ -1430,10 +1459,10 @@ class AiriVoice(Star):
 
         for keyword in sorted(self.voice_map.keys()):
             if keyword in text:
-                path = self.voice_map.get(keyword)
+                path = self._choose_voice_path(keyword, event)
                 if path:
                     try:
-                        result.chain.append(await self._record_for_voice(path))
+                        result.chain.append(await self._record_for_voice(path, event))
                         logger.info(
                             f"[AiriVoice-auto] 已追加语音 → 关键词: '{keyword}'  文件: {path}"
                         )

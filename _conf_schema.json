@@ -150,5 +150,17 @@
     "type": "bool",
     "default": false,
     "hint": "开启后，不同语音可使用相同额外关键词，触发时随机选择一条。主关键词保持唯一。"
+  },
+  "audio_cooldown_enabled": {
+    "description": "单音频冷却开关",
+    "type": "bool",
+    "default": true,
+    "hint": "同一会话内相同音频冷却期间不重复发送"
+  },
+  "audio_cooldown_seconds": {
+    "description": "单音频冷却时间（秒）",
+    "type": "int",
+    "default": 60,
+    "hint": "设为0关闭冷却"
   }
 }

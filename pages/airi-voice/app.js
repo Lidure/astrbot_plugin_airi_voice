@@ -419,6 +419,30 @@
     try {
       const response = await bridge().apiGet("keywords");
       const payload = await readResponse(response);
+      const cooldown = document.getElementById("audio-cooldown-toggle");
+      const seconds = document.getElementById("audio-cooldown-seconds");
+      const save = document.getElementById("audio-cooldown-save");
+      if (cooldown && seconds && save) {
+        cooldown.checked = payload.audio_cooldown_enabled !== false;
+        seconds.value = payload.audio_cooldown_seconds ?? 60;
+        cooldown.disabled = seconds.disabled = save.disabled = payload.can_edit !== true;
+        save.onclick = async () => {
+          const value = seconds.valueAsNumber;
+          if (!Number.isSafeInteger(value) || value < 0) {
+            elements.status.textContent = "请输入非负整数秒数。";
+            return;
+          }
+          cooldown.disabled = seconds.disabled = save.disabled = true;
+          try {
+            await readResponse(await bridge().apiPost("keywords/cooldown", {enabled: cooldown.checked, seconds: value}));
+            elements.status.textContent = "冷却配置已保存。";
+          } catch (error) {
+            elements.status.textContent = String(error.message || error);
+          } finally {
+            cooldown.disabled = seconds.disabled = save.disabled = false;
+          }
+        };
+      }
       const toggle = document.getElementById("shared-aliases-toggle");
       if (toggle) {
         toggle.checked = payload.allow_shared_aliases === true;
