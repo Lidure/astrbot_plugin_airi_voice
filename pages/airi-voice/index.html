@@ -133,6 +133,7 @@
             <div class="keyword-help">主关键词保持唯一</div>
           </div>
           <div class="filters keyword-filters">
+            <div class="filter-field"><label><input id="audio-cooldown-toggle" type="checkbox" disabled> 单音频冷却</label><label for="audio-cooldown-seconds">冷却时间（秒）</label><input id="audio-cooldown-seconds" type="number" min="0" step="1" value="60" disabled><button id="audio-cooldown-save" type="button" disabled>保存冷却设置</button><small>同一会话内相同音频不重复发送，0 秒关闭。</small></div>
             <label class="filter-field"><span><input id="shared-aliases-toggle" type="checkbox" disabled> 允许共享额外关键词</span><small>开启后，相同额外关键词随机发送一条语音；关闭后保留已有关键词。</small></label>
             <div class="search-group">
               <label for="keyword-search-input">搜索关键词</label>
