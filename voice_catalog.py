@@ -129,7 +129,6 @@ class VoiceCatalog:
             for raw_alias in pruned.get(entry.id, []):
                 alias = self.validate_keyword(raw_alias)
                 key = self._keyword_key(alias)
-                existing = effective_keywords.get(key)
                 if key in {self._keyword_key(a) for a in aliases}:
                     continue
                 # Preserve existing shared aliases even when sharing is disabled.
@@ -142,16 +141,12 @@ class VoiceCatalog:
         self._aliases = clean_aliases
 
         voice_map: dict[str, str] = {}
-        trigger_map: dict[str, str] = {}
         for source in SOURCES:
             for entry in self._sorted_entries(source=source):
                 if not entry.available:
                     continue
                 path = str(entry.path)
                 voice_map[entry.name] = path
-                trigger_map[entry.name] = path
-                for alias in entry.aliases:
-                    trigger_map[alias] = path
         candidates: dict[str, list[str]] = {}
         canonical: dict[str, str] = {}
         for name, path in voice_map.items():
@@ -218,13 +213,13 @@ class VoiceCatalog:
         entry = self.resolve_entry(entry_id)
         value = self.validate_keyword(alias)
         folded = self._keyword_key(value)
+        if any(self._keyword_key(a) == folded for a in entry.aliases):
+            return entry
         for existing in self._entries.values():
             if self._keyword_key(existing.name) == folded:
                 raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(value, existing.name))
             for existing_alias in existing.aliases:
                 if self._keyword_key(existing_alias) == folded:
-                    if existing.id == entry.id:
-                        return entry
                     if not self.allow_shared_aliases:
                         raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(value, existing_alias))
 
