@@ -444,7 +444,10 @@
             button.setAttribute("aria-pressed", String(Number(button.dataset.cooldownPreset) === seconds.valueAsNumber));
           });
         };
-        cooldown.onchange = sync;
+        cooldown.onchange = () => {
+          if (!cooldown.checked && (!Number.isSafeInteger(seconds.valueAsNumber) || seconds.valueAsNumber < 0)) seconds.value = savedSeconds;
+          sync();
+        };
         seconds.oninput = sync;
         presets.forEach(button => {
           button.onclick = () => { seconds.value = button.dataset.cooldownPreset; sync(); };
@@ -484,7 +487,7 @@
             toggle.checked = !enabled;
             showError(error);
           } finally {
-            await loadKeywords();
+            toggle.disabled = payload.can_edit !== true;
           }
         };
       }
