@@ -292,3 +292,28 @@ dialog::backdrop { background: color-mix(in oklab, var(--workbench-ink) 50%, tra
 @media (prefers-reduced-motion: reduce) {
   .button, tbody tr, input, select, .management-tab, .file-picker { transition: none; }
 }
+
+/* Trigger settings: shadcn-style primitives using workbench theme tokens. */
+.trigger-settings { margin: 16px 20px; border: 1px solid var(--workbench-border); border-radius: 12px; background: var(--workbench-surface); padding: 16px; display: grid; gap: 12px; }
+.trigger-settings h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.trigger-settings p { margin: 4px 0 0; color: var(--workbench-subtle); font-size: 13px; line-height: 1.5; }
+.trigger-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
+.trigger-settings > .trigger-setting-row { border-top: 1px solid var(--workbench-border); padding-top: 12px; }
+.trigger-setting-row label { font-size: 14px; font-weight: 500; }
+.trigger-settings input.trigger-switch { appearance: none; -webkit-appearance: none; flex: 0 0 36px; width: 36px; height: 20px; min-height: 0; padding: 0; margin: 0; border: 1px solid var(--workbench-border); border-radius: 999px; background: var(--workbench-border); position: relative; cursor: pointer; transition: background .15s; }
+.trigger-switch::after { content: ""; position: absolute; width: 16px; height: 16px; top: 1px; left: 1px; border-radius: 50%; background: white; box-shadow: 0 1px 2px #0002; transition: transform .15s; }
+.trigger-settings input.trigger-switch:checked { background: var(--workbench-accent); border-color: var(--workbench-accent); }
+.trigger-switch:checked::after { transform: translateX(16px); }
+.trigger-switch:disabled { opacity: .5; cursor: not-allowed; }
+.trigger-cooldown-fields { display: grid; gap: 12px; padding: 12px; border-radius: 8px; background: var(--workbench-soft); }
+.trigger-cooldown-fields[hidden] { display: none; }
+.trigger-number, .trigger-presets, .trigger-settings-footer { display: flex; align-items: center; gap: 8px; }
+.trigger-number input { width: 88px; min-width: 0; height: 36px; border: 1px solid var(--workbench-border); border-radius: 6px; background: var(--workbench-surface); color: var(--workbench-ink); padding: 0 8px; }
+.trigger-number span, .trigger-presets span, .trigger-settings-footer span { font-size: 12px; color: var(--workbench-subtle); }
+.trigger-presets { flex-wrap: wrap; }
+.trigger-presets .button { min-height: 30px; padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+.trigger-presets .button[aria-pressed="true"] { background: var(--workbench-accent-soft); border-color: var(--workbench-accent); }
+.trigger-settings-footer { justify-content: flex-end; flex-wrap: wrap; }
+.trigger-settings-footer span { flex: 1; }
+@media (max-width: 480px) { .trigger-settings { margin: 12px; padding: 12px; } .trigger-settings-footer .button { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .trigger-switch, .trigger-switch::after { transition: none; } }
