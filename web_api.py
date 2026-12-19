@@ -170,7 +170,7 @@ class VoiceManagementRoutes:
         try:
             entries = self.plugin.catalog.list_entries()
             items = [self._keyword_entry_json(entry) for entry in entries]
-            return self._json({"items": items, "total": len(items), "allow_shared_aliases": bool(self.plugin.config.get("allow_shared_aliases", False)), "can_edit": self._is_admin()})
+            return self._json({"items": items, "total": len(items), "allow_shared_aliases": bool(self.plugin.config.get("allow_shared_aliases", False)), "can_edit": self._is_admin(), "audio_cooldown_enabled": bool(self.plugin.config.get("audio_cooldown_enabled", True)), "audio_cooldown_seconds": int(self.plugin.config.get("audio_cooldown_seconds", 60))})
         except CatalogError as error:
             return self._catalog_error(error)
         except Exception:
@@ -208,6 +208,32 @@ class VoiceManagementRoutes:
         except Exception:
             LOGGER.exception("[AiriVoice] shared alias config save failed")
             return self._error("config_save_failed", "共享关键词配置保存失败。", 500)
+
+    async def set_audio_cooldown(self) -> Any:
+        if not self._is_admin():
+            return self._forbidden()
+        config = self.plugin.config
+        old = {k: config.get(k, v) for k, v in (("audio_cooldown_enabled", True), ("audio_cooldown_seconds", 60))}
+        try:
+            payload = await self._request_json_payload()
+            enabled, seconds = payload.get("enabled"), payload.get("seconds")
+            if type(enabled) is not bool or type(seconds) is not int or seconds < 0:
+                return self._error("invalid_config", "请输入非负整数秒数。", 400)
+            config["audio_cooldown_enabled"] = enabled
+            config["audio_cooldown_seconds"] = seconds
+            try:
+                result = config.save_config()
+                if inspect.isawaitable(result):
+                    result = await result
+                if result is False:
+                    raise RuntimeError("config save failed")
+            except Exception:
+                config.update(old)
+                raise
+            return self._json({"audio_cooldown_enabled": enabled, "audio_cooldown_seconds": seconds})
+        except Exception:
+            LOGGER.exception("[AiriVoice] cooldown config save failed")
+            return self._error("config_save_failed", "冷却配置保存失败。", 500)
 
     async def get_audio(self, voice_id: str) -> Any:
         try:
@@ -430,6 +456,7 @@ def register_web_features(context: Any, plugin: Any) -> RegistrationResult:
         for route, handler, methods, description in (
             (f"/{PLUGIN_NAME}/voices", routes.list_voices, ["GET"], "List voices"),
             (f"/{PLUGIN_NAME}/keywords", routes.list_keywords, ["GET"], "List voice keywords"),
+            (f"/{PLUGIN_NAME}/keywords/cooldown", routes.set_audio_cooldown, ["POST"], "Set audio cooldown"),
             (f"/{PLUGIN_NAME}/keywords/shared", routes.set_shared_aliases, ["POST"], "Set shared aliases"),
             (f"/{PLUGIN_NAME}/keywords/primary", routes.rename_primary, ["POST"], "Rename primary keyword"),
             (f"/{PLUGIN_NAME}/keywords/aliases/add", routes.add_alias, ["POST"], "Add voice keyword alias"),
