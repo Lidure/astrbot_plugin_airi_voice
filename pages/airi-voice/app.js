@@ -419,6 +419,24 @@
     try {
       const response = await bridge().apiGet("keywords");
       const payload = await readResponse(response);
+      const toggle = document.getElementById("shared-aliases-toggle");
+      if (toggle) {
+        toggle.checked = payload.allow_shared_aliases === true;
+        toggle.disabled = payload.can_edit !== true;
+        toggle.onchange = async () => {
+          const enabled = toggle.checked;
+          toggle.disabled = true;
+          try {
+            await readResponse(await bridge().apiPost("keywords/shared", { enabled }));
+            elements.status.textContent = "共享关键词配置已保存。";
+          } catch (error) {
+            toggle.checked = !enabled;
+            showError(error);
+          } finally {
+            await loadKeywords();
+          }
+        };
+      }
       state.keywordItems = Array.isArray(payload && payload.items) ? payload.items : [];
       renderKeywords();
     } catch (error) {
