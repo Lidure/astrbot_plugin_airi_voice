@@ -415,7 +415,7 @@ class AiriSendVoiceTool(FunctionTool[AstrAgentContext]):
                 if suggestions:
                     meta["suggestions"] = suggestions
                 return _tool_err("voice_not_found", f"语音「{name}」不存在，请先使用列出/搜索工具确认可用名称。", meta)
-        path = self.plugin.voice_map.get(resolved_name)
+        path = self.plugin._choose_voice_path(resolved_name)
         if not path:
             return _tool_err("voice_not_found", f"语音「{resolved_name}」不存在，请先使用列出/搜索工具确认可用名称。", {"name": resolved_name})
         agent_ctx, event = _extract_send_context(context)
@@ -575,7 +575,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
                     results.append(item)
                     continue
 
-            path = self.plugin.voice_map.get(resolved_name)
+            path = self.plugin._choose_voice_path(resolved_name)
             if not path:
                 results.append({"ok": False, "error": {"code": "voice_not_found", "message": f"语音「{resolved_name}」不存在。", "meta": {"name": resolved_name}}})
                 continue
@@ -829,6 +829,7 @@ class AiriVoice(Star):
         return Record.fromFileSystem(prepared_path)
 
     def _sync_catalog_state(self):
+        self.catalog.allow_shared_aliases = bool(self.config.get("allow_shared_aliases", False))
         self.primary_voice_map = self.catalog.refresh()
         self.voice_map = self.catalog.trigger_map()
         self._update_sorted_keys()
@@ -1077,17 +1078,22 @@ class AiriVoice(Star):
             yield event.plain_result("没有找到这条语音～ 发送 /语音列表 看看其他语音。")
             return
         try:
-            yield event.chain_result([await self._record_for_voice(self.voice_map[name])])
+            yield event.chain_result([await self._record_for_voice(self._choose_voice_path(name))])
         except Exception as exc:
             logger.warning(f"[AiriVoice] 点播失败：{exc}")
             yield event.plain_result("这条语音暂时无法发送，请稍后再试。")
+
+    def _choose_voice_path(self, keyword: str):
+        paths = self.catalog.trigger_candidates().get(keyword, [])
+        return random.choice(paths) if paths else None
 
     def _random_voice_paths(self, keyword: str) -> list[str]:
         insensitive = bool(self.config.get("case_insensitive_keyword_match", False))
         needle = keyword.casefold() if insensitive else keyword
         return list(dict.fromkeys(
-            path for name, path in self.voice_map.items()
+            path for name, paths in self.catalog.trigger_candidates().items()
             if needle in (name.casefold() if insensitive else name)
+            for path in paths
         ))
 
     @filter.command("抽语音", alias={"voice.random"})
@@ -1180,7 +1186,7 @@ class AiriVoice(Star):
         if not keyword:
             return
 
-        matched_path = self.voice_map.get(keyword)
+        matched_path = self._choose_voice_path(keyword)
         if matched_path:
             try:
                 yield event.chain_result([await self._record_for_voice(matched_path)])
