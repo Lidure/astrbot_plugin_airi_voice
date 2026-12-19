@@ -613,7 +613,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
     "airi_voice",
     "lidure",
     "输入关键词发送对应语音",
-    "2.13.4",
+    "2.14.0",
     "https://github.com/Lidure/astrbot_plugin_airi_voice",
 )
 class AiriVoice(Star):
@@ -1182,7 +1182,7 @@ class AiriVoice(Star):
                     yield event.plain_result("语音发送失败")
             return
 
-        keyword = match_trigger_keyword(request.keyword or "", self.voice_map.keys(), self.fuzzy_keyword_match)
+        keyword = match_trigger_keyword(request.keyword or "", self.voice_map.keys(), self.fuzzy_keyword_match, bool(self.config.get("case_insensitive_keyword_match", False)))
         if not keyword:
             return
 
