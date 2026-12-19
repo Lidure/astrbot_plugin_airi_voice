@@ -613,7 +613,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
     "airi_voice",
     "lidure",
     "输入关键词发送对应语音",
-    "2.14.0",
+    "2.14.1",
     "https://github.com/Lidure/astrbot_plugin_airi_voice",
 )
 class AiriVoice(Star):
@@ -1337,7 +1337,7 @@ class AiriVoice(Star):
         if not name:
             yield event.plain_result("请输入 /删除语音 名称")
             return
-        file_path = self.voice_map.get(name)
+        file_path = self.primary_voice_map.get(name)
         if not file_path:
             yield event.plain_result(f"❌ 语音「{name}」不存在")
             return
