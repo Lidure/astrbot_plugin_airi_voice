@@ -170,12 +170,44 @@ class VoiceManagementRoutes:
         try:
             entries = self.plugin.catalog.list_entries()
             items = [self._keyword_entry_json(entry) for entry in entries]
-            return self._json({"items": items, "total": len(items)})
+            return self._json({"items": items, "total": len(items), "allow_shared_aliases": bool(self.plugin.config.get("allow_shared_aliases", False)), "can_edit": self._is_admin()})
         except CatalogError as error:
             return self._catalog_error(error)
         except Exception:
             LOGGER.exception("[AiriVoice] keyword list WebUI request failed")
             return self._error("internal_error", "unable to list keywords", 500)
+
+    async def set_shared_aliases(self) -> Any:
+        if not self._is_admin():
+            return self._forbidden()
+        config = self.plugin.config
+        old = config.get("allow_shared_aliases", False)
+        try:
+            payload = await self._request_json_payload()
+            enabled = payload.get("enabled")
+            if not isinstance(enabled, bool):
+                raise CatalogError("invalid_config", "共享关键词开关必须为布尔值。")
+            save = getattr(config, "save_config", None)
+            if not callable(save):
+                raise CatalogError("config_not_writable", "无法保存插件配置。")
+            config["allow_shared_aliases"] = enabled
+            try:
+                self.plugin.refresh_voice_catalog()
+                result = save()
+                if inspect.isawaitable(result):
+                    result = await result
+                if result is False:
+                    raise RuntimeError("config save failed")
+            except Exception:
+                config["allow_shared_aliases"] = old
+                self.plugin.refresh_voice_catalog()
+                raise
+            return self._json({"allow_shared_aliases": enabled})
+        except CatalogError as error:
+            return self._catalog_error(error)
+        except Exception:
+            LOGGER.exception("[AiriVoice] shared alias config save failed")
+            return self._error("config_save_failed", "共享关键词配置保存失败。", 500)
 
     async def get_audio(self, voice_id: str) -> Any:
         try:
@@ -398,6 +430,7 @@ def register_web_features(context: Any, plugin: Any) -> RegistrationResult:
         for route, handler, methods, description in (
             (f"/{PLUGIN_NAME}/voices", routes.list_voices, ["GET"], "List voices"),
             (f"/{PLUGIN_NAME}/keywords", routes.list_keywords, ["GET"], "List voice keywords"),
+            (f"/{PLUGIN_NAME}/keywords/shared", routes.set_shared_aliases, ["POST"], "Set shared aliases"),
             (f"/{PLUGIN_NAME}/keywords/primary", routes.rename_primary, ["POST"], "Rename primary keyword"),
             (f"/{PLUGIN_NAME}/keywords/aliases/add", routes.add_alias, ["POST"], "Add voice keyword alias"),
             (f"/{PLUGIN_NAME}/keywords/aliases/remove", routes.remove_alias, ["POST"], "Remove voice keyword alias"),

@@ -308,11 +308,28 @@
       edit.dataset.mutation = "";
       edit.disabled = state.loading;
       edit.addEventListener("click", () => {
-        const value = window.prompt("修改主关键词", item.name);
-        if (value === null || value.trim() === item.name) return;
-        if (!value.trim()) { showError(new Error("主关键词不能为空。")); return; }
-        const keepOld = window.confirm("是否保留旧主关键词作为额外触发关键词？");
-        renamePrimary(item, value.trim(), keepOld);
+        const dialog = document.createElement("dialog");
+        dialog.setAttribute("aria-label", "修改主关键词");
+        const form = document.createElement("form");
+        form.className = "dialog-content";
+        form.innerHTML = '<h2>修改主关键词</h2><label>新主关键词<input name="keyword" required maxlength="120"></label><label><input type="checkbox" name="keepOld" checked> 保留旧主关键词作为额外关键词</label><div class="dialog-actions"><button type="button" class="button button-secondary">取消</button><button type="submit" class="button button-primary">保存</button></div>';
+        const input = form.elements.keyword;
+        input.value = item.name;
+        form.querySelector('button[type="button"]').addEventListener("click", () => dialog.close());
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          const value = input.value.trim();
+          if (!value) { input.setCustomValidity("主关键词不能为空。"); input.reportValidity(); return; }
+          const keepOld = form.elements.keepOld.checked;
+          dialog.close();
+          if (value !== item.name) renamePrimary(item, value, keepOld);
+        });
+        input.addEventListener("input", () => input.setCustomValidity(""));
+        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        dialog.append(form);
+        document.body.append(dialog);
+        dialog.showModal();
+        input.focus();
       });
       primary.append(edit);
       if (!item.available) {
@@ -402,6 +419,24 @@
     try {
       const response = await bridge().apiGet("keywords");
       const payload = await readResponse(response);
+      const toggle = document.getElementById("shared-aliases-toggle");
+      if (toggle) {
+        toggle.checked = payload.allow_shared_aliases === true;
+        toggle.disabled = payload.can_edit !== true;
+        toggle.onchange = async () => {
+          const enabled = toggle.checked;
+          toggle.disabled = true;
+          try {
+            await readResponse(await bridge().apiPost("keywords/shared", { enabled }));
+            elements.status.textContent = "共享关键词配置已保存。";
+          } catch (error) {
+            toggle.checked = !enabled;
+            showError(error);
+          } finally {
+            await loadKeywords();
+          }
+        };
+      }
       state.keywordItems = Array.isArray(payload && payload.items) ? payload.items : [];
       renderKeywords();
     } catch (error) {

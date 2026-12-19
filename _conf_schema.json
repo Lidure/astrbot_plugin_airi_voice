@@ -67,7 +67,10 @@
     "description": "全部语音列表发送方式",
     "type": "string",
     "default": "forward",
-    "options": ["forward", "separate"],
+    "options": [
+      "forward",
+      "separate"
+    ],
     "hint": "forward：多页默认合并转发聊天记录（OneBot，每批最多10页），不支持时逐页发送；separate：逐页独立发送。仅一页时直接回复。"
   },
   "extra_voice_pool": {
@@ -141,5 +144,11 @@
       "dark"
     ],
     "hint": "auto：北京时间 06:00–17:59 亮色，其余暗色；light：固定亮色；dark：固定暗色。Poke 图库按相同模式选图。"
+  },
+  "allow_shared_aliases": {
+    "description": "允许共享额外关键词",
+    "type": "bool",
+    "default": false,
+    "hint": "开启后，不同语音可使用相同额外关键词，触发时随机选择一条。主关键词保持唯一。"
   }
 }

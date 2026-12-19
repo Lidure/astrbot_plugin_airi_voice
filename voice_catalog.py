@@ -53,6 +53,8 @@ class VoiceCatalog:
         self._primary_names: dict[str, str] = {}
         self._voice_map: dict[str, str] = {}
         self._trigger_map: dict[str, str] = {}
+        self._trigger_candidates: dict[str, list[str]] = {}
+        self.allow_shared_aliases = False
         self.refresh()
 
     @staticmethod
@@ -127,10 +129,9 @@ class VoiceCatalog:
             for raw_alias in pruned.get(entry.id, []):
                 alias = self.validate_keyword(raw_alias)
                 key = self._keyword_key(alias)
-                existing = effective_keywords.get(key)
-                if existing is not None:
-                    raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(alias, existing.name))
-                effective_keywords[key] = entry
+                if key in {self._keyword_key(a) for a in aliases}:
+                    continue
+                # Preserve existing shared aliases even when sharing is disabled.
                 aliases.append(alias)
             if aliases:
                 clean_aliases[entry.id] = aliases
@@ -140,18 +141,34 @@ class VoiceCatalog:
         self._aliases = clean_aliases
 
         voice_map: dict[str, str] = {}
-        trigger_map: dict[str, str] = {}
         for source in SOURCES:
             for entry in self._sorted_entries(source=source):
                 if not entry.available:
                     continue
                 path = str(entry.path)
                 voice_map[entry.name] = path
-                trigger_map[entry.name] = path
-                for alias in entry.aliases:
-                    trigger_map[alias] = path
+        candidates: dict[str, list[str]] = {}
+        canonical: dict[str, str] = {}
+        for name, path in voice_map.items():
+            key = self._keyword_key(name)
+            canonical[key] = name
+            candidates[name] = [path]
+        primary_keys = set(canonical)
+        for entry in self._sorted_entries():
+            if not entry.available:
+                continue
+            for alias in entry.aliases:
+                key = self._keyword_key(alias)
+                if key in primary_keys:
+                    continue
+                name = canonical.setdefault(key, alias)
+                paths = candidates.setdefault(name, [])
+                path = str(entry.path)
+                if path not in paths and (self.allow_shared_aliases or not paths):
+                    paths.append(path)
         self._voice_map = voice_map
-        self._trigger_map = trigger_map
+        self._trigger_candidates = candidates
+        self._trigger_map = {name: paths[0] for name, paths in candidates.items() if paths}
 
         if stored_aliases != clean_aliases:
             self._write_alias_store()
@@ -159,6 +176,9 @@ class VoiceCatalog:
 
     def trigger_map(self) -> dict[str, str]:
         return dict(self._trigger_map)
+
+    def trigger_candidates(self) -> dict[str, list[str]]:
+        return {name: list(paths) for name, paths in self._trigger_candidates.items()}
 
     def aliases_for(self, entry_id: str) -> list[str]:
         return list(self.resolve_entry(entry_id).aliases)
@@ -193,12 +213,15 @@ class VoiceCatalog:
         entry = self.resolve_entry(entry_id)
         value = self.validate_keyword(alias)
         folded = self._keyword_key(value)
+        if any(self._keyword_key(a) == folded for a in entry.aliases):
+            return entry
         for existing in self._entries.values():
             if self._keyword_key(existing.name) == folded:
                 raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(value, existing.name))
             for existing_alias in existing.aliases:
                 if self._keyword_key(existing_alias) == folded:
-                    raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(value, existing_alias))
+                    if not self.allow_shared_aliases:
+                        raise CatalogError("duplicate_keyword", self._duplicate_keyword_message(value, existing_alias))
 
         aliases = list(self._aliases.get(entry.id, []))
         aliases.append(value)
