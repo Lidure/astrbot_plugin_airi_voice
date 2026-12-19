@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.13.0-orange?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-2.14.0-orange?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -58,6 +58,9 @@ https://vocalremover.org/zh/cutter
 ---
 
 ## 🎮 使用指南
+
+在 WebUI 的关键词管理中，可编辑主关键词并选择保留旧名称。开启「允许共享额外关键词」后，多条语音可以使用同一额外关键词，触发时随机发送一条。默认关闭；关闭后保留已有别名，按稳定顺序选择一条。主关键词仍保持唯一。
+
 发送 `/语音帮助` 打开新版新手指南；发送 `/语音列表` 浏览语音。旧命令 `/voice.help` 和 `/voice.list` 继续兼容。
 
 ### 1. 触发语音
