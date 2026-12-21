@@ -610,7 +610,7 @@ class AiriSendVoicesTool(FunctionTool[AstrAgentContext]):
     "airi_voice",
     "lidure",
     "输入关键词发送对应语音",
-    "2.14.1",
+    "2.15.1",
     "https://github.com/Lidure/astrbot_plugin_airi_voice",
 )
 class AiriVoice(Star):
@@ -914,9 +914,9 @@ class AiriVoice(Star):
 
     @filter.command("语音列表", alias={"voice.list", "音频列表"})
     async def list_voices(self, event: AstrMessageEvent):
-        """查看语音列表，可指定页码。"""
-        args = (event.message_str or "").strip().split()
-        page_text = args[1] if len(args) == 2 else "1" if len(args) <= 1 else ""
+        """查看语音列表，可指定页码或关键词。"""
+        args = (event.message_str or "").strip().split(maxsplit=1)
+        page_text = args[1].strip() if len(args) > 1 else "1"
         async for result in self._render_voice_list(event, page_text):
             yield result
 
@@ -947,20 +947,37 @@ class AiriVoice(Star):
         if not keys:
             yield event.plain_result("现在还没有语音哦～ 请管理员上传音频。")
             return
+        filtered = False
+        all_pages = page_text.casefold() == "all"
+        if not all_pages:
+            try:
+                page = int(page_text)
+            except ValueError:
+                # Search names and stored aliases, not just active trigger
+                # candidates: shared aliases may belong to multiple entries.
+                needle = page_text.casefold()
+                keys = sorted({
+                    entry.name for entry in self.catalog.list_entries()
+                    if entry.available and any(
+                        needle in keyword.casefold()
+                        for keyword in (entry.name, *entry.aliases)
+                    )
+                })
+                if not keys:
+                    yield event.plain_result("没有找到匹配的语音～ 试试其他关键词。")
+                    return
+                filtered = all_pages = True
+            else:
+                if page < 1:
+                    yield event.plain_result("请输入正确页码，例如：/语音列表 2、/语音列表2 或 /语音列表all")
+                    return
         size = IMAGE_PAGE_SIZE if self.list_as_image else PAGE_SIZE
         pages = max(1, (len(keys) + size - 1) // size)
-        if page_text.casefold() == "all":
+        if all_pages:
             if pages == 1:
-                yield self._voice_page_result(event, await self._voice_list_page(keys, 1, size, pages))
+                yield self._voice_page_result(event, await self._voice_list_page(keys, 1, size, pages, filtered=filtered))
             else:
-                await self._send_all_voice_pages(event, keys, size, pages)
-            return
-        try:
-            page = int(page_text)
-            if page < 1:
-                raise ValueError
-        except (ValueError, OverflowError):
-            yield event.plain_result("请输入正确页码，例如：/语音列表 2、/语音列表2 或 /语音列表all")
+                await self._send_all_voice_pages(event, keys, size, pages, filtered=filtered)
             return
         if page > pages:
             yield event.plain_result(f"只有 {pages} 页哦～ 试试 /语音列表 {pages}")
@@ -973,7 +990,7 @@ class AiriVoice(Star):
             return event.plain_result(content[0].text)
         return event.chain_result(content)
 
-    async def _voice_list_page(self, keys, page, size, pages, background_state=None):
+    async def _voice_list_page(self, keys, page, size, pages, background_state=None, filtered=False):
         """Render exactly one page, with the original text fallback."""
         names = keys[(page - 1) * size:page * size]
         if self.list_as_image:
@@ -981,22 +998,23 @@ class AiriVoice(Star):
                 dark, art = background_state if background_state is not None else await asyncio.to_thread(self._card_background)
                 png = await asyncio.to_thread(render_list, self._load_image_font, names,
                                               page, len(keys), pages, self.trigger_mode, dark, art,
-                                              self._airi_image_font_path())
+                                              self._airi_image_font_path(), filtered=filtered)
                 return [AstrImage.fromBytes(png)]
             except Exception as exc:
                 logger.warning(f"[AiriVoice] 列表图片生成失败，使用文字：{exc}")
         nav = []
-        if page > 1:
+        if not filtered and page > 1:
             nav.append(f"上一页：/语音列表 {page - 1}")
-        if page < pages:
+        if not filtered and page < pages:
             nav.append(f"下一页：/语音列表 {page + 1}")
+        title = "语音筛选结果" if filtered else "语音列表"
         return [Plain(
-            f"语音列表 · {page}/{pages} 页 · 共 {len(keys)} 个关键词\n"
+            f"{title} · {page}/{pages} 页 · 共 {len(keys)} 个关键词\n"
             + mode_hint(self.trigger_mode) + "\n\n"
             + "\n".join(names) + "\n\n" + "\n".join(nav + ["帮助：/语音帮助"])
         )]
 
-    async def _send_all_voice_pages(self, event, keys, size, pages):
+    async def _send_all_voice_pages(self, event, keys, size, pages, filtered=False):
         """Use native OneBot forwarding; otherwise send pages individually.
 
         Limit each forward to ten pages so large catalogs do not accumulate
@@ -1023,20 +1041,20 @@ class AiriVoice(Star):
         page = 1
         while page <= pages:
             if not forward:
-                content = await self._voice_list_page(keys, page, size, pages, background_state)
+                content = await self._voice_list_page(keys, page, size, pages, background_state, filtered=filtered)
                 await send_page(content)
                 page += 1
                 continue
             batch = []
             end = min(page + 9, pages)
             for number in range(page, end + 1):
-                content = await self._voice_list_page(keys, number, size, pages, background_state)
+                content = await self._voice_list_page(keys, number, size, pages, background_state, filtered=filtered)
                 batch.append(content)
             try:
                 bot_id = str(event.get_self_id() or "0")
                 nodes = [
                     Node(uin=bot_id, name="Airi 语音列表",
-                         content=[Plain(f"语音列表 · {number}/{pages} 页")] + content)
+                         content=[Plain(f"{'语音筛选结果' if filtered else '语音列表'} · {number}/{pages} 页")] + content)
                     for number, content in zip(range(page, end + 1), batch)
                 ]
                 await send_page([Nodes(nodes)])

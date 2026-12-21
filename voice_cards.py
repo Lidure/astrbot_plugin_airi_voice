@@ -70,12 +70,12 @@ def help_groups(mode, admin, example):
     example = example or "语音名称"
     if mode == "llm":
         groups = [
-            ("浏览语音", [("/语音列表", "查看有哪些语音"), ("/语音列表 2 或 /语音列表2", "查看第 2 页"), ("/语音列表all", "一次查看全部页（也可在 all 前加空格）")]),
+            ("浏览语音", [("/语音列表", "查看有哪些语音"), ("/语音列表 2 或 /语音列表2", "查看第 2 页"), ("/语音列表all", "一次查看全部页（也可在 all 前加空格）"), ("/语音列表 关键词", "筛选主关键词或额外关键词")]),
             ("让 AI 发语音", [("请发一条语音", "唤醒 AI 后，用自然语言提出请求")]),
         ]
     else:
         groups = [
-            ("01  找到喜欢的语音", [("/语音列表", "打开语音列表"), ("/语音列表 2 或 /语音列表2", "查看第 2 页"), ("/语音列表all", "一次查看全部页（也可在 all 前加空格）")]),
+            ("01  找到喜欢的语音", [("/语音列表", "打开语音列表"), ("/语音列表 2 或 /语音列表2", "查看第 2 页"), ("/语音列表all", "一次查看全部页（也可在 all 前加空格）"), ("/语音列表 关键词", "筛选主关键词或额外关键词")]),
             ("02  点播或随机抽取", [(f"/语音 {example}", "发送对应语音"),
                                      ("/抽语音", "随机发送一条"),
                                      ("/抽语音 关键词", "从名称包含关键词的语音中随机抽取")]),
@@ -286,10 +286,10 @@ def _list_font_factory(fallback, font_path, texts):
         return fallback
 
 
-def render_list(font, names, page, total, pages, mode, dark=False, art=None, font_path=None):
+def render_list(font, names, page, total, pages, mode, dark=False, art=None, font_path=None, *, filtered=False):
     _, panel, ink, muted, accent, soft = DARK if dark else LIGHT
     font = _list_font_factory(font, font_path, list(names) + [
-        "语音列表 共 个关键词 · 0123456789/页 上一页 下一页 已经是最后一页 /语音帮助",
+        "语音列表 筛选结果 共 个关键词 · 0123456789/页 上一页 下一页 已经是最后一页 /语音帮助",
         mode_hint(mode),
     ])
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
@@ -311,7 +311,7 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None, fon
     # One compact information strip replaces the old large title and hero.
     _glass(image, (margin, 18, LIST_WIDTH - margin, 84), dark, illustrated, True)
     draw = ImageDraw.Draw(image)
-    _centered_text(draw, 52, 18, 66, "语音列表", font(39, True), ink, panel)
+    _centered_text(draw, 52, 18, 66, "语音筛选结果" if filtered else "语音列表", font(39, True), ink, panel)
     meta = f"共 {total} 个关键词  ·  {page}/{pages} 页"
     meta_font = font(32, True)
     meta_w = draw.textlength(meta, font=meta_font)
@@ -338,11 +338,11 @@ def render_list(font, names, page, total, pages, mode, dark=False, art=None, fon
            dark, illustrated, True)
     draw = ImageDraw.Draw(image)
     nav = []
-    if page > 1:
+    if not filtered and page > 1:
         nav.append(f"上一页 /语音列表 {page - 1}")
-    if page < pages:
+    if not filtered and page < pages:
         nav.append(f"下一页 /语音列表 {page + 1}")
-    nav_text = "    ·    ".join(nav) or "已经是最后一页"
+    nav_text = "筛选结果" if filtered else ("    ·    ".join(nav) or "已经是最后一页")
     _centered_text(draw, 52, footer_y + 4, 46, nav_text, font(32, True), ink, panel)
     hint = mode_hint(mode) + "  ·  /语音帮助"
     _centered_text(draw, 52, footer_y + 49, 46, hint, font(28), ink, panel)
